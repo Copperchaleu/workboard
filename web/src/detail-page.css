@@ -1,0 +1,207 @@
+.project-page {
+  container-type: inline-size;
+  min-inline-size: 0;
+}
+.project-return {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 4px 0;
+  color: var(--green);
+  background: none;
+  font-size: 13px;
+  font-weight: 550;
+}
+.project-return svg {
+  transform: rotate(180deg);
+}
+.project-return:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.project-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 14px 0 22px;
+}
+.project-header h1 {
+  margin: 0;
+  font:
+    700 clamp(26px, 3vw, 36px)/1.35 'Songti SC',
+    STSong,
+    'Noto Serif CJK SC',
+    serif;
+  letter-spacing: 0.025em;
+  color: #1c372f;
+  overflow-wrap: anywhere;
+}
+.project-header .btn {
+  flex: none;
+}
+.project-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-registration,
+.project-panel {
+  min-inline-size: 0;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 18px 20px;
+  box-shadow: 0 2px 5px #2a423306;
+}
+.project-page h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 640;
+  color: var(--ink);
+}
+.project-info-fields {
+  margin: 15px 0 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px 18px;
+}
+.project-info-fields dt {
+  font-size: 11px;
+  color: #68786b;
+  line-height: 1.55;
+}
+.project-info-fields dd {
+  font-size: 14px;
+  font-weight: 530;
+  color: #2e4734;
+  line-height: 1.55;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.project-info-fields progress {
+  display: inline-block;
+  vertical-align: middle;
+  width: 54px;
+  height: 5px;
+  margin-inline-start: 6px;
+  accent-color: #447653;
+}
+.project-contact-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px 24px;
+  border-top: 1px solid var(--line);
+  padding-block-start: 14px;
+  margin-block-start: 16px;
+}
+.project-contact-groups h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+}
+.project-contact-groups .project-info-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block-start: 9px;
+  gap: 10px 18px;
+}
+.project-contact-groups.litigation-contacts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.project-contact-groups > section {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: #f4f7f3;
+}
+.litigation-contacts > :last-child .project-info-fields > :first-child {
+  grid-column: 1 / -1;
+}
+@container (min-width: 820px) {
+  .project-contact-groups.litigation-contacts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.project-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.matter-sections > .project-registration {
+  grid-column: 1 / -1;
+}
+.record-sections {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+.record-sections .project-info-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.project-panel-heading,
+.project-folder-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.project-panel-heading small,
+.project-page .matter-section-heading small {
+  margin-inline-start: 3px;
+  color: #6c7d6e;
+  font-size: 12px;
+  font-weight: 500;
+}
+.project-panel .matter-section-heading {
+  margin: 0 0 15px;
+}
+.project-panel .path-preview {
+  margin-top: 15px;
+}
+.project-files-panel .detail-drop {
+  margin-top: 13px;
+}
+.project-files-panel .empty-files,
+.project-timeline-panel .matter-empty {
+  line-height: 1.65;
+  text-align: left;
+}
+.detail-loading {
+  padding: 14px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+@container (max-width:760px) {
+  .project-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:480px) {
+  .project-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 10px 0 15px;
+  }
+  .project-registration,
+  .project-panel {
+    padding: 14px;
+  }
+  .project-info-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .project-header .btn {
+    padding: 7px 10px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+  .project-sections {
+    gap: 12px;
+  }
+}

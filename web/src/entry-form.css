@@ -1,0 +1,89 @@
+/* Keep the editor still as asynchronous previews and validation messages change. */
+.modal.entry-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: min(770px, calc(100dvh - 32px));
+  max-block-size: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.entry-form {
+  min-block-size: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.entry-form .modal-body {
+  min-block-size: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+
+.entry-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.entry-form .entry-preview {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 134px;
+}
+
+.entry-preview .preview-status {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.entry-preview-content {
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+
+.preview-error {
+  color: #805424;
+  font-size: 12px;
+  line-height: 1.65;
+  margin-block-start: 7px;
+}
+
+.entry-form .entry-footer {
+  min-inline-size: 0;
+  block-size: 72px;
+}
+
+.entry-feedback {
+  margin-inline-end: auto;
+  max-block-size: 100%;
+  min-inline-size: 0;
+  overflow: auto;
+  padding-inline-end: 4px;
+  color: #805424;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .modal.entry-dialog[open] {
+    block-size: min(770px, calc(100dvh - 20px));
+    max-block-size: calc(100dvh - 20px);
+  }
+}
+
+.entry-subject-field {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.entry-subject-field .field {
+  flex: 1;
+}
