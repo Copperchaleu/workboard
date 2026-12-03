@@ -8,6 +8,7 @@ import TodoPage, { type TodoProject } from './TodoPage';
 import { ChooseDestination, copyFiles, DeleteRecord, droppedFiles } from './RecordActions';
 import {
   api,
+  DateInput,
   Field,
   Icon,
   isMatter,
@@ -60,8 +61,10 @@ function readRoute() {
   const kind = registeredKind ?? 'contract';
   const projectId = registeredKind && !extra.length ? readId(id) : null;
   const todoPage = path === 'todos';
-  const todoProjectId = todoPage ? readId(new URLSearchParams(search).get('project')) : null;
-  return { kind, projectId, todoPage, todoProjectId };
+  const todoQuery = new URLSearchParams(search);
+  const todoProjectId = todoPage ? readId(todoQuery.get('project')) : null;
+  const todoNotes = todoPage && todoProjectId === null && todoQuery.get('view') === 'notes';
+  return { kind, projectId, todoPage, todoProjectId, todoNotes };
 }
 const projectHref = (kind: Kind, id: ID) => '#' + kind + '/' + id;
 const descriptions: Record<Kind, string> = {
@@ -174,7 +177,7 @@ function RecentCommunication({ communication }: { communication: Entry['latest_c
   );
 }
 function App() {
-  const [{ kind, projectId, todoPage, todoProjectId }, setRoute] = useState(readRoute);
+  const [{ kind, projectId, todoPage, todoProjectId, todoNotes }, setRoute] = useState(readRoute);
   const [menu, setMenu] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState('');
@@ -250,8 +253,8 @@ function App() {
     return () => window.removeEventListener('hashchange', listener);
   }, []);
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [kind, projectId, todoPage, todoProjectId]);
+    if (!todoNotes) window.scrollTo(0, 0);
+  }, [kind, projectId, todoPage, todoProjectId, todoNotes]);
   useEffect(() => setAdvanced(false), [kind]);
   useEffect(() => {
     const controller = new AbortController();
@@ -546,7 +549,9 @@ function App() {
             {settings ? <TodoPage
               key={todoProjectId ?? 'all'}
               token={settings.token}
+              subjects={subjects}
               projectId={todoProjectId}
+              jumpToNotes={todoNotes}
               revision={tick}
               onOpenProject={openTodoProject}
             /> : connectionState}
@@ -670,15 +675,13 @@ function App() {
                   </select>
                 </Field>
                 <Field label={kind === 'archive' ? '合同生效日期起' : '开始日期'}>
-                  <input
-                    type="date"
+                  <DateInput
                     value={filters.date_from}
                     onChange={(e) => change('date_from', e.target.value)}
                   />
                 </Field>
                 <Field label={kind === 'archive' ? '合同生效日期止' : '结束日期'}>
-                  <input
-                    type="date"
+                  <DateInput
                     value={filters.date_to}
                     onChange={(e) => change('date_to', e.target.value)}
                   />
@@ -768,15 +771,15 @@ function App() {
                     <th>对方单位名称</th>
                     <th>项目名称</th>
                     {matter && <th>最近沟通进展</th>}
-                    {kind === 'contract' && <th>合同类型</th>}
-                    {!matter && <th>{dateLabelForPage}</th>}
+                    {kind === 'contract' && <th className="align-center">合同类型</th>}
+                    {!matter && <th className="align-center">{dateLabelForPage}</th>}
                     <th className="amount">{matter ? '合同金额（万元）' : '金额（万元）'}</th>
                     {matter ? <>
                       <th className="amount">{collection ? '回款金额（万元）' : '累计回款（万元）'}</th>
-                      <th>{collection ? '销售姓名' : '完成进度'}</th>
-                      <th>优先级</th>
+                      {collection ? <th>销售姓名</th> : <th className="align-center">完成进度</th>}
+                      <th className="align-center">优先级</th>
                     </>
-                      : <><th>销售人员</th><th>目录状态</th></>}
+                      : <><th>销售人员</th><th className="align-center">目录状态</th></>}
                     <th className="record-actions">操作</th>
                   </tr>
                 </thead>
@@ -804,20 +807,20 @@ function App() {
                           </td>
                         )}
                         {kind === 'contract' && (
-                          <td>
+                          <td className="align-center">
                             <span className={'type-tag t' + types.indexOf(row.contract_type ?? '')}>
                               {row.contract_type}
                             </span>
                           </td>
                         )}
-                        {!matter && <td className="numeric">{row.date}</td>}
+                        {!matter && <td className="numeric align-center">{row.date}</td>}
                         <td className="amount numeric">{row.amount ?? '—'}</td>
                         {matter ? <>
                           <td className="amount numeric">{row.recovered_amount ?? '0'}</td>
                           {collection ? <td className="sales-cell">{row.sales_name || '—'}</td>
-                            : <td><div className="matter-percent"><progress value={Number(row.progress ?? 0)} max={100} />{row.progress ?? '0'}%</div></td>}
-                          <td><span className={'matter-priority priority-' + row.priority?.slice(-1)}>{row.priority}</span></td>
-                        </> : <><td>{row.sales || '—'}</td><td><Status available={row.available} /></td></>}
+                            : <td className="align-center"><div className="matter-percent"><progress value={Number(row.progress ?? 0)} max={100} />{row.progress ?? '0'}%</div></td>}
+                          <td className="align-center"><span className={'matter-priority priority-' + row.priority?.slice(-1)}>{row.priority}</span></td>
+                        </> : <><td className="sales-cell">{row.sales || '—'}</td><td className="align-center"><Status available={row.available} /></td></>}
                         <td className="record-actions">
                           <a className="text-btn details-link" href={projectHref(row.kind, row.id)}>查看详情</a>
                           <button className="text-btn" onClick={() => { setDraftFiles([]); setLayer({ mode: 'form', row, returnToList: true }); }}>编辑</button>

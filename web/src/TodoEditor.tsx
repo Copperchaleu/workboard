@@ -1,14 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, Field, Icon, Modal, msg, Notice, nouns, type Kind } from './shared';
+import { useRef, useState, type FormEvent } from 'react';
+import { api, DateInput, Field, Icon, Modal, msg, Notice, nouns, type Kind } from './shared';
+import TodoProjectPicker, { type TodoProject } from './TodoProjectPicker';
 
-export interface TodoProject {
-  id: number;
-  kind: Kind;
-  title: string;
-  subject: string;
-  contract_number: string;
-  company: string;
-}
 export interface Todo {
   id: number;
   title: string;
@@ -28,43 +21,24 @@ export function projectIdentity(project: TodoProject) {
 
 interface Props {
   token: string;
+  subjects: string[];
   todo?: Todo;
   defaultProject?: TodoProject | null;
   onClose: () => void;
   onSaved: (saved: Todo) => void;
 }
-export default function TodoEditor({ token, todo, defaultProject, onClose, onSaved }: Props) {
+export default function TodoEditor({ token, subjects, todo, defaultProject, onClose, onSaved }: Props) {
   const initialProject = todo ? todo.project : defaultProject;
   const [title, setTitle] = useState(todo?.title ?? '');
   const [note, setNote] = useState(todo?.note ?? '');
   const [dueDate, setDueDate] = useState(todo?.due_date ?? '');
   const [kind, setKind] = useState<Kind | ''>(initialProject?.kind ?? '');
-  const [projectId, setProjectId] = useState<number | null>(initialProject?.id ?? null);
-  const [catalog, setCatalog] = useState<{ kind: Kind; items: TodoProject[] } | null>(null);
-  const [lookupError, setLookupError] = useState('');
-  const [retry, setRetry] = useState(0);
+  const [project, setProject] = useState<TodoProject | null>(initialProject ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const locked = useRef(false);
   const request = useRef({ signature: '', id: '' });
-  useEffect(() => {
-    setLookupError('');
-    setCatalog(null);
-    if (!kind) return;
-    const controller = new AbortController();
-    api<TodoProject[]>('/records?kind=' + kind, { signal: controller.signal })
-      .then((items) => {
-        if (!controller.signal.aborted) setCatalog({ kind, items });
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setLookupError(msg(err));
-      });
-    return () => controller.abort();
-  }, [kind, retry]);
-  const items =
-    catalog?.kind === kind ? catalog.items : initialProject?.kind === kind ? [initialProject] : [];
-  const validProject = !kind || items.some((item) => item.id === projectId);
-  const ready = title.trim().length > 0 && validProject;
+  const ready = title.trim().length > 0 && (!kind || project?.kind === kind);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (locked.current || !ready) return;
@@ -75,7 +49,7 @@ export default function TodoEditor({ token, todo, defaultProject, onClose, onSav
       title: title.trim(),
       note: note.trim(),
       due_date: dueDate || null,
-      record_id: projectId,
+      record_id: project?.id ?? null,
     };
     try {
       let saved: Todo;
@@ -128,7 +102,7 @@ export default function TodoEditor({ token, todo, defaultProject, onClose, onSav
               />
             </Field>
             <Field label="截止日期" optional>
-              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <DateInput value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </Field>
             <Field label="关联台账">
               <select
@@ -136,7 +110,7 @@ export default function TodoEditor({ token, todo, defaultProject, onClose, onSav
                 value={kind}
                 onChange={(e) => {
                   setKind(e.target.value as Kind | '');
-                  setProjectId(null);
+                  setProject(null);
                   setError('');
                 }}
               >
@@ -149,46 +123,14 @@ export default function TodoEditor({ token, todo, defaultProject, onClose, onSav
               </select>
             </Field>
             {kind && (
-              <Field full label="关联项目">
-                <select
-                  required
-                  aria-label="关联项目"
-                  value={validProject ? (projectId ?? '') : ''}
-                  onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
-                >
-                  <option value="">
-                    {catalog?.kind === kind
-                      ? items.length
-                        ? '请选择项目'
-                        : '该台账暂无项目'
-                      : lookupError
-                        ? '未能读取项目'
-                        : '正在读取项目…'}
-                  </option>
-                  {items.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {[
-                        item.title,
-                        item.contract_number || '编号待补录',
-                        item.subject || '主体待补录',
-                        item.company,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              <TodoProjectPicker key={kind} kind={kind} subjects={subjects} project={project}
+                onSelect={(item) => {
+                  setProject(item);
+                  setError('');
+                }}
+              />
             )}
           </fieldset>
-          {kind && lookupError && (
-            <Notice>
-              {lookupError}{' '}
-              <button type="button" className="text-btn" onClick={() => setRetry((x) => x + 1)}>
-                重试
-              </button>
-            </Notice>
-          )}
           <Notice>{error}</Notice>
         </div>
         <div className="modal-footer">

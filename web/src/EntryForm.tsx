@@ -3,6 +3,7 @@ import './entry-form.css';
 import {
   api,
   ApiError,
+  DateInput,
   Field,
   Icon,
   localDate,
@@ -206,8 +207,7 @@ export default function EntryForm({
               manageSubjects={manageSubjects}
             />
             <Field label={contract ? '业务日期' : '合同生效日期'}>
-              <input
-                type="date"
+              <DateInput
                 required
                 value={data.date}
                 onChange={(e) => set('date', e.target.value)}

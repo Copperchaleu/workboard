@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   api,
   ApiError,
+  DateInput,
   Field,
   Icon,
   localDate,
@@ -208,9 +209,8 @@ export default function MatterForm({
               />
             </Field>
             <Field label="立项日期">
-              <input
+              <DateInput
                 required
-                type="date"
                 value={data.date}
                 onChange={(e) => change('date', e.target.value)}
               />
@@ -256,15 +256,17 @@ export default function MatterForm({
             >
               <legend>{group.title}</legend>
               <div className="field-grid">
-                {group.fields.map(([field, label]) => (
-                  <Field key={field} label={label} optional>
-                    <input
-                      type={field === 'hearing_date' ? 'date' : 'text'}
-                      value={registrationEdits[field] ?? entry?.[field] ?? ''}
-                      onChange={(e) => changeRegistration(field, e.target.value)}
-                    />
-                  </Field>
-                ))}
+                {group.fields.map(([field, label]) => {
+                  const Control = field === 'hearing_date' ? DateInput : 'input';
+                  return (
+                    <Field key={field} label={label} optional>
+                      <Control
+                        value={registrationEdits[field] ?? entry?.[field] ?? ''}
+                        onChange={(e) => changeRegistration(field, e.target.value)}
+                      />
+                    </Field>
+                  );
+                })}
               </div>
             </fieldset>
           ))}

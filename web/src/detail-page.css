@@ -41,12 +41,6 @@
 .project-header .btn {
   flex: none;
 }
-.project-header-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .project-registration,
 .project-panel {
   min-inline-size: 0;
@@ -128,20 +122,17 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-.project-sections {
+.project-sections,
+.project-activity {
   display: grid;
-  grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 16px;
 }
-.matter-sections > .project-registration {
-  grid-column: 1 / -1;
-}
-.record-sections {
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-}
-.record-sections .project-info-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (min-width: 760px) {
+  .project-activity {
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  }
 }
 .project-panel-heading,
 .project-folder-heading {
@@ -204,12 +195,77 @@
   color: var(--muted);
   font-size: 14px;
 }
-@container (max-width:760px) {
-  .project-sections {
+.project-todos-panel {
+  container-type: inline-size;
+}
+.project-quick-notes-panel .pagination {
+  margin-top: 12px;
+}
+.project-todos-panel .project-panel-heading {
+  flex-wrap: wrap;
+}
+.project-todos-list,
+.project-timeline-panel .timeline-list {
+  max-block-size: clamp(15rem, 58vh, 28rem);
+  overflow: auto;
+}
+.project-todos-list:focus-visible,
+.project-timeline-panel .timeline-list:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.project-todos-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--list-divider);
+}
+.project-todos-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px 18px;
+  padding-block: 12px;
+}
+.project-todos-list > li + li {
+  border-top: 1px solid var(--list-divider);
+}
+.project-todo-copy {
+  overflow-wrap: anywhere;
+}
+.project-todo-copy strong {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.project-todo-copy p,
+.project-todos-message {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.project-todo-copy p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+}
+.project-todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+}
+.project-todos-message {
+  margin: 12px 0 0;
+}
+@container (max-width: 580px) {
+  .project-todos-list > li {
     grid-template-columns: minmax(0, 1fr);
   }
+  .project-todo-meta .todo-due {
+    text-align: start;
+  }
 }
-@container (max-width:480px) {
+@container (max-width: 480px) {
   .project-header {
     align-items: flex-start;
     flex-wrap: wrap;
@@ -229,7 +285,8 @@
     min-height: 32px;
     font-size: 13px;
   }
-  .project-sections {
+  .project-sections,
+  .project-activity {
     gap: 12px;
   }
 }

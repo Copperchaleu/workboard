@@ -74,7 +74,7 @@
   resize: vertical;
   min-height: 74px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 5px;
   background: white;
   color: var(--ink);

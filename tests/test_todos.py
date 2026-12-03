@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -32,6 +34,60 @@ class TodoWorkflowTests(unittest.TestCase):
                 "amount": "12", "sales": "虚构销售", "contract_type": "采购合同" if kind == "contract" else None}
         record = self.api("POST", "/records", {**form, "request_id": "record-" + kind})
         return record, form
+
+    def test_project_picker_pages_in_ledger_order(self):
+        url = "/todos/projects"
+        empty = {"items": [], "has_more": False}
+        self.assertEqual(self.api("GET", url, kind="archive"), empty)
+        for params in ({}, {"kind": "unknown"}, {"kind": "archive", "page": 0}):
+            self.assertEqual(self.client.get("/api" + url, params=params).status_code, 422)
+
+        first, form = self.project("archive")
+        self.project("contract")
+        records = [first]
+        for index in range(12):
+            records.append(self.api("POST", "/records", {
+                **form, "request_id": f"page-{index}", "contract_number": f"TEST-{index}",
+                "title": f"演示清单-{index}", "date": "2026-12-04",
+            }))
+        page = self.api("GET", url, kind="archive")
+        self.assertTrue(page["has_more"])
+        self.assertEqual([row["id"] for row in page["items"]], [row["id"] for row in reversed(records[1:])])
+        tail = self.api("GET", url, kind="archive", page=2)
+        self.assertEqual([row["id"] for row in tail["items"]], [first["id"]])
+        self.assertFalse(tail["has_more"])
+        self.assertEqual(self.api("GET", url, kind="archive", page=3), empty)
+        exact_page = self.api("GET", url, kind="archive", q="演示清单")
+        self.assertEqual(exact_page, {"items": page["items"], "has_more": False})
+
+    def test_project_picker_uses_metadata_and_literal_search(self):
+        record, form = self.project("archive")
+        self.api("POST", "/settings/subjects", {"name": "示例主体乙"})
+        selected = self.api("POST", "/records", {
+            **form, "request_id": "search", "title": "虚构归档条目", "subject": "示例主体乙",
+            "company": "虚构Straße单位", "contract_number": "SAMPLE-%_012",
+        })
+        other, _ = self.project("litigation")
+        # Simulate a pre-registration record and a disconnected materials drive.
+        with closing(sqlite3.connect(self.base / "state" / "workboard.sqlite3")) as db:
+            db.execute("UPDATE records SET subject='',contract_number='' WHERE id=?", (record["id"],))
+            db.commit()
+        Path(selected["path"], "仅附件检索词.txt").write_text("演示附件", encoding="utf-8")
+        self.api("GET", f"/records/{selected['id']}")
+        (self.base / "资料").rename(self.base / "暂时离线")
+
+        url = "/todos/projects"
+        fields = ("id", "kind", "title", "subject", "contract_number", "company")
+        expected = {"items": [{k: selected[k] for k in fields}], "has_more": False}
+        for keyword in ("  STRASSE  ", "主体乙", "归档条", "%_", "_012"):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.api("GET", url, kind="archive", q=keyword), expected)
+        self.assertEqual(self.api("GET", url, kind="archive", subject="示例主体乙", q="STRASSE"), expected)
+        self.assertFalse(self.api("GET", url, kind="archive", subject="示例主体乙", q=record["title"])["items"])
+        self.assertFalse(self.api("GET", url, kind="archive", q="仅附件检索词")["items"])
+        legacy = self.api("GET", url, kind="archive", no_subject=True)["items"]
+        self.assertEqual(legacy, [{**{k: record[k] for k in fields}, "subject": "", "contract_number": ""}])
+        self.assertEqual(self.api("GET", url, kind="litigation")["items"], [{k: other[k] for k in fields}])
 
     def test_independent_crud_and_request_replay(self):
         self.assertIsNone(self.api("GET", "/settings")["workspace"])

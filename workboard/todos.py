@@ -4,7 +4,9 @@ from .store import StoreError, _date, _request_hash
 
 
 FIELDS = ("title", "note", "due_date", "done", "record_id")
-PROJECT_FIELDS = ("id", "kind", "title", "subject", "contract_number", "company")
+PROJECT_SEARCH_FIELDS = ("title", "subject", "contract_number", "company")
+PROJECT_FIELDS = ("id", "kind", *PROJECT_SEARCH_FIELDS)
+PROJECT_PAGE_SIZE = 12
 SELECT_TODOS = """SELECT t.id,t.title,t.note,t.due_date,t.done,
     r.id AS project_id,r.kind AS project_kind,r.title AS project_title,r.subject AS project_subject,
     r.contract_number AS project_contract_number,r.company AS project_company
@@ -73,6 +75,31 @@ def create_promise_todo(db, record_id, event_id, event):
 class Todos:
     def __init__(self, store):
         self.store = store
+
+    def projects(self, kind, q="", subject="", no_subject=False, page=1):
+        filters = ["kind=:kind"]
+        params = {"kind": kind, "limit": PROJECT_PAGE_SIZE + 1,
+                  "offset": min((page - 1) * PROJECT_PAGE_SIZE, 2**63 - 1)}
+        if subject:
+            filters.append("subject=:subject")
+            params["subject"] = subject
+        if no_subject:
+            filters.append("COALESCE(subject, '')=''")
+        keyword = q.strip().casefold()
+        if keyword:
+            matches = " OR ".join(f"instr(casefold({field}), :keyword)>0" for field in PROJECT_SEARCH_FIELDS)
+            filters.append(f"({matches})")
+            params["keyword"] = keyword
+
+        # The picker only needs committed metadata, even when a project volume is offline.
+        with self.store._session() as db:
+            if keyword:
+                db.create_function("casefold", 1, lambda value: (value or "").casefold(), deterministic=True)
+            rows = db.execute(f"""
+                SELECT {', '.join(PROJECT_FIELDS)} FROM records WHERE {' AND '.join(filters)}
+                ORDER BY date DESC, id DESC LIMIT :limit OFFSET :offset
+            """, params).fetchall()
+        return {"items": [dict(row) for row in rows[:PROJECT_PAGE_SIZE]], "has_more": len(rows) > PROJECT_PAGE_SIZE}
 
     def list(self, q="", status=None, kind=None, record_id=None):
         filters = []

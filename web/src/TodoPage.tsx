@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, Icon, localDate, Modal, msg, Notice, nouns, type Kind } from './shared';
-import TodoEditor, { ledgerKinds, projectIdentity, type Todo, type TodoProject } from './TodoEditor';
+import TodoEditor, { ledgerKinds, projectIdentity, type Todo } from './TodoEditor';
+import { projectLabel, type TodoProject } from './TodoProjectPicker';
+import QuickNotes from './QuickNotes';
 import './todo-page.css';
-export type { TodoProject } from './TodoEditor';
+export type { TodoProject } from './TodoProjectPicker';
 
 interface Props {
   token: string;
+  subjects: string[];
   projectId: number | null;
+  jumpToNotes: boolean;
   onOpenProject: (project: TodoProject) => void;
   revision: number;
 }
@@ -40,14 +44,7 @@ function ProjectLink({ project, open, showFullName = false }: {
   open: (p: TodoProject) => void;
   showFullName?: boolean;
 }) {
-  const label = showFullName
-    ? [
-        project.subject || '主体待补录',
-        project.company || '对方名称待补录',
-        project.title,
-        project.contract_number || '编号待补录',
-      ].join('-')
-    : project.title;
+  const label = showFullName ? projectLabel(project) : project.title;
   return (
     <div className="todo-project-link">
       <button type="button" className="text-btn" onClick={() => open(project)}>
@@ -62,6 +59,7 @@ function TodoDialog({
   id,
   initialMode,
   token,
+  subjects,
   openProject,
   close,
   updated,
@@ -69,6 +67,7 @@ function TodoDialog({
   id: number;
   initialMode: Mode;
   token: string;
+  subjects: string[];
   openProject: Props['onOpenProject'];
   close: () => void;
   updated: (todo: Todo | null, message: string) => void;
@@ -132,6 +131,7 @@ function TodoDialog({
     return (
       <TodoEditor
         token={token}
+        subjects={subjects}
         todo={todo}
         onClose={cancelAction}
         onSaved={(saved) => {
@@ -248,7 +248,7 @@ function TodoDialog({
 }
 
 const pageSize = 15;
-export default function TodoPage({ token, projectId, onOpenProject, revision }: Props) {
+function TodoList({ token, subjects, projectId, onOpenProject, revision, onReady }: Props & { onReady?: () => void }) {
   const [status, setStatus] = useState<Status>(''),
     [q, setQuery] = useState(''),
     [kind, setKind] = useState<Kind | ''>('');
@@ -336,6 +336,9 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
     };
   }, [query, revision, refresh]);
   useEffect(() => {
+    if (!loading) onReady?.();
+  }, [loading, onReady]);
+  useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 4200);
     return () => clearTimeout(timer);
@@ -390,28 +393,22 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
     setPage(1);
   }
   return (
-    <div className="todo-page">
+    <section className="todo-page" aria-labelledby="todo-items-title">
       {scoped && (
         <a href="#todos" className="todo-return">
           <Icon name="arrow" size={15} />
           返回全部待办
         </a>
       )}
-      <header className="page-heading">
-        <div>
-          <h1>{scoped ? '项目待办' : '我的待办'}</h1>
-          {scope ? (
-            <ProjectLink project={scope} open={onOpenProject} />
-          ) : (
-            <p>
-              {scoped
-                ? scopeError
-                  ? '暂无法读取关联项目'
-                  : '正在读取关联项目…'
-                : '管理独立事项，以及各项目需要跟进的工作。'}
-            </p>
-          )}
-        </div>
+      <header className={scoped ? 'page-heading' : 'todo-workspace-heading'}>
+        {scoped ? (
+          <div>
+            <h1 id="todo-items-title">项目待办</h1>
+            {scope ? <ProjectLink project={scope} open={onOpenProject} /> : (
+              <p>{scopeError ? '暂无法读取关联项目' : '正在读取关联项目…'}</p>
+            )}
+          </div>
+        ) : <h2 id="todo-items-title">待办事项</h2>}
         <button
           className="btn primary main-create"
           disabled={scoped && !scope}
@@ -542,11 +539,11 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
         ) : (
           <>
             <div className="todo-columns" aria-hidden="true">
-              <span>状态</span>
+              <span className="align-center">状态</span>
               <span>待办事项</span>
               <span>关联项目</span>
-              <span>截止日期</span>
-              <span>操作</span>
+              <span className="align-center">截止日期</span>
+              <span className="align-end">操作</span>
             </div>
             <ul className="todo-list">
               {displayed.map((todo) => (
@@ -578,7 +575,7 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
                   </div>
                   <span
                     className={
-                      'todo-due ' +
+                      'todo-due align-center ' +
                       (!todo.done && todo.due_date && todo.due_date < today ? 'overdue' : '')
                     }
                   >
@@ -643,6 +640,7 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
       {dialog?.mode === 'new' && (
         <TodoEditor
           token={token}
+          subjects={subjects}
           defaultProject={scope}
           onClose={() => setDialog(null)}
           onSaved={(saved) => {
@@ -657,11 +655,47 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
           id={dialog.id}
           initialMode={dialog.mode}
           token={token}
+          subjects={subjects}
           openProject={onOpenProject}
           close={() => setDialog(null)}
           updated={updated}
         />
       )}
+    </section>
+  );
+}
+
+function scrollToNotes() {
+  const region = document.getElementById('quick-notes');
+  region?.focus({ preventScroll: true });
+  region?.scrollIntoView({ block: 'start' });
+}
+
+export default function TodoPage(props: Props) {
+  const { projectId, jumpToNotes, token, subjects, onOpenProject } = props;
+  const [listReady, setListReady] = useState(false);
+  const markListReady = useCallback(() => setListReady(true), []);
+  useEffect(() => {
+    if (jumpToNotes && listReady) scrollToNotes();
+  }, [jumpToNotes, listReady]);
+  if (projectId !== null) return <TodoList {...props} />;
+
+  return (
+    <div className="todo-workspace">
+      <header className="page-heading">
+        <div>
+          <h1>我的待办</h1>
+          <p>安排待办事项，记录项目沟通进展。</p>
+        </div>
+        <button type="button" className="btn small todo-notes-jump" onClick={scrollToNotes}>
+          <Icon name="edit" size={15} />
+          记一条
+        </button>
+      </header>
+      <div className="todo-workspace-grid">
+        <TodoList {...props} onReady={markListReady} />
+        <QuickNotes token={token} subjects={subjects} onOpenProject={onOpenProject} />
+      </div>
     </div>
   );
 }

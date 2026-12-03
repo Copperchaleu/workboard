@@ -48,7 +48,7 @@
 }
 
 .preview-error {
-  color: #805424;
+  color: var(--warning);
   font-size: 12px;
   line-height: 1.65;
   margin-block-start: 7px;
@@ -65,7 +65,7 @@
   min-inline-size: 0;
   overflow: auto;
   padding-inline-end: 4px;
-  color: #805424;
+  color: var(--warning);
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;

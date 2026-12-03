@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 export type Kind = 'contract' | 'archive' | 'collection' | 'litigation';
 export type MatterKind = 'collection' | 'litigation';
@@ -114,6 +114,44 @@ export function localDate(date = new Date()) {
     String(date.getDate()).padStart(2, '0'),
   ].join('-');
 }
+
+function DatePlaceholder() {
+  const [today, setToday] = useState(() => new Date());
+  useEffect(() => {
+    let timer: number;
+    function update() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setToday(now);
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
+    }
+    update();
+    window.addEventListener('focus', update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', update);
+    };
+  }, []);
+  return (
+    <span className="date-input-placeholder" aria-hidden="true">
+      {today.getFullYear()}/{today.getMonth() + 1}/{today.getDate()}
+    </span>
+  );
+}
+
+export function DateInput({ value, ...props }: Omit<ComponentProps<'input'>, 'type' | 'placeholder' | 'value'> & {
+  value: string;
+}) {
+  return (
+    <span className="date-input">
+      <input {...props} type="date" value={value} />
+      {value === '' && <DatePlaceholder />}
+    </span>
+  );
+}
+
 export const nouns = {
   contract: { label: '合同审核', create: '新建合同审核', short: '合同', record: '审核记录' },
   archive: { label: '档案库', create: '新建档案', short: '档案', record: '档案记录' },

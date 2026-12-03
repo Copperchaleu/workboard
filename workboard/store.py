@@ -238,6 +238,16 @@ def _request_hash(data):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _insert_event(db, record_id, request_key, fingerprint, data):
+    # The retained contact columns are NOT NULL in older releases.
+    values = {**data, **LEGACY_EVENT_DEFAULTS}
+    columns = ("record_id", "request_key", "initial_hash", *values)
+    event = db.execute(f"INSERT INTO matter_events({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+                       (record_id, request_key, fingerprint, *values.values()))
+    db.execute("UPDATE records SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (record_id,))
+    return event.lastrowid
+
+
 def _absolute(value):
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise StoreError("请选择本机绝对目录路径。")
@@ -339,6 +349,10 @@ class Store:
                     client_name TEXT NOT NULL, client_contact TEXT NOT NULL, court_name TEXT NOT NULL,
                     court_contact_name TEXT NOT NULL, court_contact TEXT NOT NULL, UNIQUE(record_id,request_key));
                 CREATE INDEX IF NOT EXISTS matter_events_date ON matter_events(record_id,event_date DESC,id DESC);
+                CREATE UNIQUE INDEX IF NOT EXISTS quick_notes_key ON matter_events(request_key)
+                    WHERE typeof(request_key)='blob';
+                CREATE INDEX IF NOT EXISTS quick_notes_date ON matter_events(event_date DESC,id DESC)
+                    WHERE typeof(request_key)='blob';
                 CREATE TABLE IF NOT EXISTS deleted_matter_events (
                     id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
                     request_key TEXT NOT NULL, UNIQUE(record_id,request_key));
@@ -752,15 +766,10 @@ class Store:
                                                     _request_hash({**request, **LEGACY_EVENT_DEFAULTS})):
                     raise StoreError("此请求编号已用于不同的跟进记录。", 409)
             else:
-                # The retained legacy columns are NOT NULL in previous releases.
-                values = {**data, **LEGACY_EVENT_DEFAULTS}
-                columns = ("record_id", "request_key", "initial_hash", *values)
-                event = db.execute(f"INSERT INTO matter_events({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
-                                   (*args, fingerprint, *values.values()))
+                event_id = _insert_event(db, row["id"], request_id, fingerprint, data)
                 if add_to_todos:
                     from .todos import create_promise_todo
-                    create_promise_todo(db, row["id"], event.lastrowid, data)
-                db.execute("UPDATE records SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
+                    create_promise_todo(db, row["id"], event_id, data)
             return self._view(db, row, self._required_root(db))
 
     def update_event(self, record_id, event_id, payload):

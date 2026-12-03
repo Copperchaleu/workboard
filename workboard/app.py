@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from . import desktop
 from .backup import BackupError, BackupManager
 from .imports import import_file
+from .quick_notes import QuickNotes
 from .store import Store, StoreError
 from .todos import Todos
 
@@ -98,6 +99,13 @@ class TodoPatch(Form):
     record_id: BodyIdentifier | None = None
 
 
+class QuickNoteForm(Form):
+    record_id: BodyIdentifier
+    event_date: str
+    note: str = Field(min_length=1, max_length=10000)
+    request_id: str = Field(min_length=1, max_length=128)
+
+
 class OpenForm(Form):
     file_id: int | None = None
 
@@ -120,6 +128,7 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
     state_dir.mkdir(parents=True, exist_ok=True)
     store = Store(state_dir / "workboard.sqlite3")
     todos = Todos(store)
+    quick_notes = QuickNotes(store)
     backups = BackupManager(store, state_dir)
     token = secrets.token_urlsafe(32)
 
@@ -197,6 +206,14 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
         return store.preview(data.model_dump(exclude={"record_id", "allow_suffix"}, exclude_unset=True),
                              record_id=data.record_id, allow_suffix=data.allow_suffix)
 
+    @app.get("/api/quick-notes")
+    def list_quick_notes(page: Annotated[int, Field(ge=1)] = 1, record_id: Identifier | None = None):
+        return quick_notes.list(page, record_id)
+
+    @app.post("/api/quick-notes")
+    def create_quick_note(data: QuickNoteForm):
+        return quick_notes.create(data.record_id, data.event_date, data.note, data.request_id)
+
     @app.get("/api/todos")
     def list_todos(q: str = "", status: Literal["open", "done"] | None = None,
                    kind: Kind | None = None, record_id: Identifier | None = None):
@@ -205,6 +222,11 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
     @app.post("/api/todos")
     def create_todo(data: TodoForm):
         return todos.create(data.model_dump(exclude={"request_id"}), data.request_id)
+
+    @app.get("/api/todos/projects")
+    def todo_projects(kind: Kind, q: str = "", subject: str = "", no_subject: bool = False,
+                      page: Annotated[int, Field(ge=1)] = 1):
+        return todos.projects(kind, q, subject, no_subject, page)
 
     @app.get("/api/todos/{todo_id}")
     def get_todo(todo_id: Identifier):

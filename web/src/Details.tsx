@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import MatterTimeline from './MatterTimeline';
 import { matterRegistrationGroups } from './MatterForm';
+import ProjectQuickNotes from './ProjectQuickNotes';
+import ProjectTodos from './ProjectTodos';
 import {
   api,
   bytes,
@@ -262,6 +264,7 @@ export default function Details({
   const [loaded, setRow] = useState<Entry | null>(null);
   const row = loaded?.kind === kind && String(loaded.id) === String(id) ? loaded : null;
   const [revision, setRevision] = useState(0);
+  const [todoRevision, setTodoRevision] = useState(0);
   const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -307,7 +310,7 @@ export default function Details({
     </button>
   );
   const todosButton = row && (
-    <button type="button" className="btn" disabled={busy} onClick={() => showTodos(row.id)}>
+    <button type="button" className="btn small" disabled={busy} onClick={() => showTodos(row.id)}>
       <Icon name="checkRing" size={15} />
       项目待办
     </button>
@@ -346,14 +349,11 @@ export default function Details({
         <>
           <header className="project-header">
             <h1>{row.title}</h1>
-            <div className="project-header-actions">
-              {todosButton}
-              {editButton}
-            </div>
+            {editButton}
           </header>
-          <div className={'project-sections' + (matter ? ' matter-sections' : ' record-sections')}>
-            <section className="project-registration" aria-label="登记信息">
-              <h2>登记信息</h2>
+          <div className="project-sections">
+            <section className="project-registration" aria-labelledby="project-information-title">
+              <h2 id="project-information-title">项目信息</h2>
               <Registration row={row} />
               {matter && (
                 <div
@@ -377,26 +377,32 @@ export default function Details({
                 </div>
               )}
             </section>
-            {matter && (
-              <section className="project-panel project-timeline-panel" aria-label="项目进展">
-                <MatterTimeline
-                  entry={row}
-                  token={token}
-                  onUpdate={(updated) => {
-                    timelineRevision.current += 1;
-                    setRow(
-                      (current) =>
-                        current && {
-                          ...current,
-                          timeline: updated.timeline,
-                          recovered_amount: updated.recovered_amount,
-                        },
-                    );
-                    changedRef.current();
-                  }}
-                />
-              </section>
-            )}
+            <div className="project-activity">
+              <ProjectTodos key={row.id} id={row.id} kind={row.kind} revision={todoRevision}>
+                {todosButton}
+              </ProjectTodos>
+              {matter ? (
+                <section className="project-panel project-timeline-panel" aria-label="项目时间线">
+                  <MatterTimeline
+                    entry={row}
+                    token={token}
+                    onUpdate={(updated) => {
+                      timelineRevision.current += 1;
+                      setTodoRevision((value) => value + 1);
+                      setRow(
+                        (current) =>
+                          current && {
+                            ...current,
+                            timeline: updated.timeline,
+                            recovered_amount: updated.recovered_amount,
+                          },
+                      );
+                      changedRef.current();
+                    }}
+                  />
+                </section>
+              ) : <ProjectQuickNotes key={'notes-' + row.id} id={row.id} />}
+            </div>
             <section className="project-panel project-files-panel" aria-label="项目文件">
               {files}
             </section>

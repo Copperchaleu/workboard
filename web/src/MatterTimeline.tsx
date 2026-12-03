@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import {
   api,
+  DateInput,
   Field,
   Icon,
   localDate,
@@ -82,8 +83,7 @@ function EventForm({
       <h4>{row ? '编辑进展' : '新增进展'}</h4>
       <fieldset className="field-grid entry-fields" disabled={busy}>
         <Field label="进展日期">
-          <input
-            type="date"
+          <DateInput
             required
             value={draft.event_date}
             onChange={(e) => update({ event_date: e.target.value })}
@@ -100,8 +100,7 @@ function EventForm({
         {collection && (
           <>
             <Field label="客户承诺日期" optional>
-              <input
-                type="date"
+              <DateInput
                 aria-label="客户承诺日期"
                 value={draft.promise_date}
                 onChange={(e) => {
