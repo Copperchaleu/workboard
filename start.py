@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -21,8 +22,12 @@ class StateLockError(Exception):
     pass
 
 
+class StateLockBusy(StateLockError):
+    pass
+
+
 @contextlib.contextmanager
-def lock_state(state_dir):
+def lock_state(state_dir, *, busy_message=None):
     """Keep one scheduler and settings writer per data directory across processes."""
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -42,9 +47,9 @@ def lock_state(state_dir):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                raise StateLockError(
-                    f"另一个工作台正在使用数据目录 {state_dir}。请返回已启动的工作台，"
-                    "或用 --state-dir 指定不同的数据目录。"
+                raise StateLockBusy(
+                    busy_message or (f"另一个工作台正在使用数据目录 {state_dir}。请返回已启动的工作台，"
+                                     "或用 --state-dir 指定不同的数据目录。")
                 ) from exc
             raise StateLockError(f"无法锁定数据目录 {state_dir}：{exc}") from exc
         yield
@@ -101,6 +106,66 @@ def default_state():
     return base / "LegalWorkboard"
 
 
+def request_previous_stop(state_dir):
+    from workboard.instance_control import has_owner_record, request_shutdown
+
+    if request_shutdown(state_dir):
+        return True
+    if has_owner_record(state_dir):
+        raise StateLockError("已运行的工作台没有确认退出。请在原启动窗口退出后重试。")
+
+    from workboard.legacy_instance import stop_legacy
+    return stop_legacy(PROJECT, state_dir, default_state().resolve())
+
+
+def acquire_service_lock(resources, state_dir):
+    try:
+        resources.enter_context(lock_state(state_dir))
+        return
+    except StateLockBusy:
+        stopping = request_previous_stop(state_dir)
+    if stopping:
+        print("正在等待旧工作台退出并释放数据锁…", flush=True)
+    deadline = time.monotonic() + (45 if stopping else 0)
+    while True:
+        try:
+            resources.enter_context(lock_state(state_dir))
+            return
+        except StateLockBusy as exc:
+            if time.monotonic() >= deadline:
+                if stopping:
+                    raise StateLockError("旧工作台仍在退出，请等它完成后重试启动。") from exc
+                raise
+        time.sleep(0.2)
+
+
+def prepare_service(resources, state_dir, port):
+    try:
+        prepare_web()
+    except (RuntimeError, OSError, StateLockError) as exc:
+        raise RuntimeError(f"无法准备前端环境：{exc}") from exc
+
+    # Bind before opening a browser or starting scheduled jobs.
+    sock = resources.enter_context(socket.socket())
+    try:
+        if os.name != "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+        sock.listen()
+    except OSError as exc:
+        raise RuntimeError(f"无法监听本机端口 {port}：{exc}") from exc
+
+    import uvicorn
+    from workboard.app import create_app
+    from workboard.instance_control import advertise_instance
+
+    app = create_app(state_dir)
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, proxy_headers=False)
+    server = uvicorn.Server(config)
+    resources.enter_context(advertise_instance(state_dir, port, app, server))
+    return server, sock
+
+
 def main():
     parser = argparse.ArgumentParser(description="企业法务个人工作台")
     parser.add_argument("--port", type=int, default=8765, help="本机 HTTP 端口，默认 8765")
@@ -123,38 +188,27 @@ def main():
         )
         return int(not result.wasSuccessful())
     state_dir = args.state_dir.expanduser().resolve()
+    from workboard.instance_control import control_directory
+
     # Uvicorn re-raises Ctrl+C after its normal lifespan shutdown.
     with contextlib.suppress(KeyboardInterrupt), contextlib.ExitStack() as resources:
         try:
-            resources.enter_context(lock_state(state_dir))
-        except StateLockError as exc:
+            # Serialize replacement separately from the lock the server holds for its lifetime.
+            with lock_state(control_directory(state_dir), busy_message="另一个启动脚本正在启动此工作台，请稍候再试。"):
+                acquire_service_lock(resources, state_dir)
+                server, sock = prepare_service(resources, state_dir, args.port)
+        except (StateLockError, RuntimeError) as exc:
             parser.exit(1, f"{exc}\n")
-        try:
-            prepare_web()
-        except (RuntimeError, OSError, StateLockError) as exc:
-            parser.exit(1, f"无法准备前端环境：{exc}\n")
-        # Bind before opening a browser or starting scheduled jobs.
-        sock = resources.enter_context(socket.socket())
-        try:
-            if os.name != "nt":
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", args.port))
-            sock.listen()
         except OSError as exc:
-            parser.exit(1, f"无法监听本机端口 {args.port}：{exc}\n")
-        import uvicorn
-        from workboard.app import create_app
+            parser.exit(1, f"无法准备工作台实例：{exc}\n")
 
         url = f"http://127.0.0.1:{args.port}"
-        app = create_app(state_dir)
         print(f"法务工作台  {url}\n数据目录  {state_dir}", flush=True)
         if not args.no_browser:
             timer = threading.Timer(0.8, webbrowser.open, (url,))
             timer.daemon = True
             timer.start()
-        config = uvicorn.Config(app, host="127.0.0.1", port=args.port,
-                                access_log=False, proxy_headers=False)
-        uvicorn.Server(config).run(sockets=[sock])
+        server.run(sockets=[sock])
     return 0
 
 

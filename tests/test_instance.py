@@ -8,6 +8,8 @@ import types
 import unittest
 from unittest import mock
 
+from fastapi import FastAPI
+
 import start
 
 
@@ -49,14 +51,50 @@ class InstanceLockTests(unittest.TestCase):
             argv = ["start.py", "--state-dir", str(state_dir), "--port", "8998", "--no-browser"]
             with (start.lock_state(state_dir), mock.patch.object(sys, "argv", argv),
                   mock.patch.object(start, "select_runtime", return_value=None),
+                  mock.patch.object(start, "request_previous_stop", return_value=False) as request_stop,
                   mock.patch.object(start, "prepare_web") as prepare_web, mock.patch("socket.socket") as socket,
                   contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as result):
                 start.main()
             self.assertEqual(result.exception.code, 1)
             self.assertIn(str(state_dir), stderr.getvalue())
             self.assertIn("--state-dir", stderr.getvalue())
+            request_stop.assert_called_once_with(state_dir)
             prepare_web.assert_not_called()
             socket.assert_not_called()
+
+    def test_acknowledged_shutdown_waits_for_release_before_taking_the_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as old_instance:
+            state_dir = Path(tmp).resolve()
+            old_instance.enter_context(start.lock_state(state_dir))
+            with (contextlib.ExitStack() as new_instance,
+                  mock.patch.object(start, "request_previous_stop", return_value=True) as request_stop,
+                  mock.patch.object(start.time, "sleep", side_effect=lambda _: old_instance.close()) as wait,
+                  contextlib.redirect_stdout(io.StringIO())):
+                start.acquire_service_lock(new_instance, state_dir)
+                self.assertEqual(self.probe(state_dir).returncode, 2)
+            request_stop.assert_called_once_with(state_dir)
+            wait.assert_called_once()
+            self.assertEqual(self.probe(state_dir).returncode, 0)
+
+    def test_concurrent_start_does_not_signal_the_running_instance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp).resolve()
+            argv = ["start.py", "--state-dir", str(state_dir), "--no-browser"]
+            with (start.lock_state(state_dir / ".workboard-restart"), mock.patch.object(sys, "argv", argv),
+                  mock.patch.object(start, "select_runtime", return_value=None),
+                  mock.patch.object(start, "request_previous_stop") as request_stop,
+                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result):
+                start.main()
+            self.assertEqual(result.exception.code, 1)
+            request_stop.assert_not_called()
+
+    def test_unanswered_managed_request_is_not_forced_through_legacy_termination(self):
+        with (mock.patch("workboard.instance_control.request_shutdown", return_value=False),
+              mock.patch("workboard.instance_control.has_owner_record", return_value=True),
+              mock.patch("workboard.legacy_instance.stop_legacy") as stop_legacy,
+              self.assertRaises(start.StateLockError)):
+            start.request_previous_stop(Path("workboard-test-state"))
+        stop_legacy.assert_not_called()
 
     def test_ctrl_c_after_shutdown_releases_the_lock_and_exits_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +103,7 @@ class InstanceLockTests(unittest.TestCase):
             server = mock.Mock()
             server.run.side_effect = KeyboardInterrupt()
             dependencies = {
-                "workboard.app": types.SimpleNamespace(create_app=mock.Mock()),
+                "workboard.app": types.SimpleNamespace(create_app=mock.Mock(return_value=FastAPI())),
                 "uvicorn": types.SimpleNamespace(Config=mock.Mock(), Server=mock.Mock(return_value=server)),
             }
             with (mock.patch.object(sys, "argv", argv), mock.patch.object(start, "select_runtime", return_value=None),
@@ -75,6 +113,7 @@ class InstanceLockTests(unittest.TestCase):
                 self.assertEqual(start.main(), 0)
             prepare_web.assert_called_once_with()
             server.run.assert_called_once()
+            self.assertFalse((state_dir / ".workboard-restart" / "owner.json").exists())
             self.assertEqual(self.probe(state_dir).returncode, 0)
 
     def test_build_failure_does_not_start_the_service_or_touch_the_database(self):
