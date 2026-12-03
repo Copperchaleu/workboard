@@ -4,20 +4,15 @@
 
 ## 首次部署
 
-需要 Python 3.10+ 和 Node.js 22.12+。从仓库取得代码后，在项目目录构建网页：
+取得源码后，运行本平台的启动脚本。
 
-```sh
-npm ci --include=dev
-npm run build
-```
+| 平台 | 启动 |
+|---|---|
+| macOS | 双击“启动工作台.command”，或运行 `sh ./启动工作台.sh` |
+| Windows | 双击“启动工作台.cmd”，或在终端运行该脚本 |
+| Linux 桌面 | 运行 `sh ./启动工作台.sh` |
 
-| 平台 | 安装 Python 依赖 | 启动 |
-|---|---|---|
-| macOS | `python3 -m pip install -r requirements.txt` | 双击“启动工作台.command”，或运行 `python3 start.py` |
-| Windows | `py -3 -m pip install -r requirements.txt` | 双击“启动工作台.cmd”，或运行 `py -3 start.py` |
-| Linux 桌面 | `python3 -m pip install -r requirements.txt` | 运行 `python3 start.py` |
-
-如果系统要求虚拟环境，先运行 `python3 -m venv .venv`，再用 `.venv/bin/python -m pip install -r requirements.txt` 安装。Windows 对应命令是 `py -3 -m venv .venv`，解释器为 `.venv\Scripts\python.exe`。Linux 使用 `xdg-open` 调用默认应用。图形目录选择器使用 Tk，也可直接填写目录的绝对路径。
+脚本复用符合要求的 Python 3.10+、Node.js 22.12+ 和 npm。缺少可用环境时，会在项目的 `.workboard-runtime/` 下准备专用运行环境，补齐依赖、构建网页，再启动服务。首次下载和安装依赖需要网络连接及项目目录写入权限。常见 x64、ARM64 系统可自动获取所需运行时，其他架构可以预装符合要求的运行时。Linux 使用 `xdg-open` 调用默认应用。目录选择器可使用 Tk，也可直接填写目录绝对路径。
 
 首次启动会在当前用户的数据目录自动创建空 SQLite 数据库。打开本机工作台后，点“设置工作目录”，选择源码目录之外的材料存放位置，再在“主体管理”添加实际业务主体。用 `--port` 可指定本机端口，用 `--no-browser` 可只启动后台。关闭网页后服务继续运行，在运行窗口按 Ctrl+C 停止。 [本机工作台](http://127.0.0.1:8765)
 
@@ -82,8 +77,8 @@ python3 start.py --state-dir "/你的恢复目录/state"
 ## 更新代码
 
 1. 在“备份与恢复”执行一次完整备份，确认成功并记下 ZIP 的位置。
-2. 停止现有服务。更新源码后，安装本版本依赖并重新构建网页。
-3. 使用原来的状态目录和工作目录启动。如原先使用 `--state-dir`，继续传入相同的绝对路径。已有数据库自动按需升级。建表、补列与数据回填在同一事务内完成，失败会回滚，可重新启动重试。
+2. 停止现有服务，在项目目录更新源码，例如执行 `git pull --ff-only`。
+3. 用本平台的启动脚本重新启动，脚本会准备新增依赖并按需重建网页。继续使用原来的状态目录和工作目录。如原先使用 `--state-dir`，继续传入相同的绝对路径。已有数据库会按需在事务内升级。
 
 ## 开发验证
 

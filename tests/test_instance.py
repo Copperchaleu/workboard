@@ -48,12 +48,14 @@ class InstanceLockTests(unittest.TestCase):
             stderr = io.StringIO()
             argv = ["start.py", "--state-dir", str(state_dir), "--port", "8998", "--no-browser"]
             with (start.lock_state(state_dir), mock.patch.object(sys, "argv", argv),
-                  mock.patch.object(start, "select_runtime"), mock.patch("socket.socket") as socket,
+                  mock.patch.object(start, "select_runtime", return_value=None),
+                  mock.patch.object(start, "prepare_web") as prepare_web, mock.patch("socket.socket") as socket,
                   contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as result):
                 start.main()
             self.assertEqual(result.exception.code, 1)
             self.assertIn(str(state_dir), stderr.getvalue())
             self.assertIn("--state-dir", stderr.getvalue())
+            prepare_web.assert_not_called()
             socket.assert_not_called()
 
     def test_ctrl_c_after_shutdown_releases_the_lock_and_exits_cleanly(self):
@@ -66,9 +68,29 @@ class InstanceLockTests(unittest.TestCase):
                 "workboard.app": types.SimpleNamespace(create_app=mock.Mock()),
                 "uvicorn": types.SimpleNamespace(Config=mock.Mock(), Server=mock.Mock(return_value=server)),
             }
-            with (mock.patch.object(sys, "argv", argv), mock.patch.object(start, "select_runtime"),
+            with (mock.patch.object(sys, "argv", argv), mock.patch.object(start, "select_runtime", return_value=None),
+                  mock.patch.object(start, "prepare_web") as prepare_web,
                   mock.patch.dict(sys.modules, dependencies), mock.patch("socket.socket"),
                   contextlib.redirect_stdout(io.StringIO())):
                 self.assertEqual(start.main(), 0)
+            prepare_web.assert_called_once_with()
             server.run.assert_called_once()
+            self.assertEqual(self.probe(state_dir).returncode, 0)
+
+    def test_build_failure_does_not_start_the_service_or_touch_the_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp).resolve()
+            database = state_dir / "workboard.sqlite3"
+            database.write_bytes(b"existing state")
+            argv = ["start.py", "--state-dir", str(state_dir), "--no-browser"]
+            stderr = io.StringIO()
+            with (mock.patch.object(sys, "argv", argv), mock.patch.object(start, "select_runtime", return_value=None),
+                  mock.patch.object(start, "prepare_web", side_effect=RuntimeError("构建失败")),
+                  mock.patch("socket.socket") as socket, contextlib.redirect_stderr(stderr),
+                  self.assertRaises(SystemExit) as result):
+                start.main()
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn("构建失败", stderr.getvalue())
+            self.assertEqual(database.read_bytes(), b"existing state")
+            socket.assert_not_called()
             self.assertEqual(self.probe(state_dir).returncode, 0)

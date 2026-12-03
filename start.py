@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import errno
-import importlib.util
 import os
 import socket
 import subprocess
@@ -11,6 +10,8 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
+
+from workboard.runtime import PythonUnavailable, create_python_environment, find_python
 
 
 PROJECT = Path(__file__).resolve().parent
@@ -51,29 +52,43 @@ def lock_state(state_dir):
         os.close(fd)
 
 
+def _restart(command, env=None):
+    if os.name != "nt":
+        os.execve(command[0], command, os.environ if env is None else env)
+    with contextlib.suppress(KeyboardInterrupt):
+        return subprocess.run(command, env=env).returncode
+    return 0
+
+
 def select_runtime(testing=False):
-    """Use the project venv or a Python already available on the user's PATH."""
-    modules = ["fastapi", "uvicorn", "pydantic"] + (["httpx"] if testing else [])
-    if sys.version_info >= (3, 10) and all(importlib.util.find_spec(m) for m in modules):
-        import pydantic
-        if hasattr(pydantic.BaseModel, "model_dump"):
-            return
-    name = "python.exe" if os.name == "nt" else "python3"
-    bin_dir = "Scripts" if os.name == "nt" else "bin"
-    candidates = [PROJECT / ".venv" / bin_dir / name]
-    candidates.extend(Path(p) / name for p in os.get_exec_path() if p)
-    visited = {Path(sys.executable).absolute()}
-    probe = ("import sys," + ",".join(modules)
-             + ";assert sys.version_info>=(3,10) and hasattr(pydantic.BaseModel,'model_dump')")
-    for candidate in candidates:
-        if not candidate.is_file() or candidate.absolute() in visited:
-            continue
-        visited.add(candidate.absolute())
-        if subprocess.run([str(candidate), "-c", probe], stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode == 0:
-            os.execv(str(candidate), [str(candidate), str(PROJECT / "start.py"), *sys.argv[1:]])
-    requirements = "requirements-dev.txt" if testing else "requirements.txt"
-    raise SystemExit(f"需要 Python 3.10+ 及本机服务依赖。请运行：python -m pip install -r {requirements}")
+    """Reuse a compatible interpreter, or start again in a project-local environment."""
+    python = find_python(PROJECT, testing)
+    if python is None:
+        try:
+            with lock_state(PROJECT / ".workboard-runtime" / "python-lock"):
+                python = find_python(PROJECT, testing) or create_python_environment(PROJECT, testing)
+        except PythonUnavailable:
+            if os.environ.get("WORKBOARD_MANAGED_PYTHON") == "1":
+                raise
+            if os.name == "nt":
+                command = ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                           str(PROJECT / "scripts" / "start-windows.ps1")]
+            else:
+                command = ["/bin/sh", str(PROJECT / "启动工作台.sh")]
+            env = {**os.environ, "WORKBOARD_MANAGED_PYTHON": "1"}
+            return _restart([*command, *sys.argv[1:]], env)
+        except StateLockError as exc:
+            raise RuntimeError(f"无法准备工作台 Python 环境：{exc}") from exc
+    if python != Path(sys.executable).absolute():
+        return _restart([str(python), str(PROJECT / "start.py"), *sys.argv[1:]])
+    return None
+
+
+def prepare_web():
+    from workboard.frontend import prepare_frontend
+
+    with lock_state(PROJECT / ".workboard-runtime" / "frontend-lock"):
+        prepare_frontend(PROJECT)
 
 
 def default_state():
@@ -93,17 +108,20 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="启动服务后不自动打开浏览器")
     parser.add_argument("--test", action="store_true", help="运行自动化测试")
     args = parser.parse_args()
-    select_runtime(args.test)
+    if not args.test and not 1 <= args.port <= 65535:
+        parser.error("端口须在 1 至 65535 之间")
+    try:
+        restarted = select_runtime(args.test)
+    except (RuntimeError, OSError) as exc:
+        parser.exit(1, f"{exc}\n")
+    if restarted is not None:
+        return restarted
     if args.test:
         import unittest
         result = unittest.TextTestRunner(verbosity=2).run(
             unittest.defaultTestLoader.discover(str(PROJECT / "tests"))
         )
         return int(not result.wasSuccessful())
-    if not (PROJECT / "web" / "dist" / "index.html").is_file():
-        parser.exit(1, "网页尚未构建，请在项目目录运行 npm ci 和 npm run build。\n")
-    if not 1 <= args.port <= 65535:
-        parser.error("端口须在 1 至 65535 之间")
     state_dir = args.state_dir.expanduser().resolve()
     # Uvicorn re-raises Ctrl+C after its normal lifespan shutdown.
     with contextlib.suppress(KeyboardInterrupt), contextlib.ExitStack() as resources:
@@ -111,6 +129,10 @@ def main():
             resources.enter_context(lock_state(state_dir))
         except StateLockError as exc:
             parser.exit(1, f"{exc}\n")
+        try:
+            prepare_web()
+        except (RuntimeError, OSError, StateLockError) as exc:
+            parser.exit(1, f"无法准备前端环境：{exc}\n")
         # Bind before opening a browser or starting scheduled jobs.
         sock = resources.enter_context(socket.socket())
         try:
