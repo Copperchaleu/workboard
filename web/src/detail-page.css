@@ -10,7 +10,7 @@
   padding: 4px 0;
   color: var(--green);
   background: none;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
 }
 .project-return svg {
@@ -35,7 +35,7 @@
     'Noto Serif CJK SC',
     serif;
   letter-spacing: 0.025em;
-  color: #1c372f;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 .project-header .btn {
@@ -58,7 +58,7 @@
 }
 .project-page h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1.5;
   font-weight: 640;
   color: var(--ink);
@@ -70,14 +70,14 @@
   gap: 13px 18px;
 }
 .project-info-fields dt {
-  font-size: 11px;
-  color: #68786b;
+  font-size: 13px;
+  color: var(--muted);
   line-height: 1.55;
 }
 .project-info-fields dd {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 530;
-  color: #2e4734;
+  color: var(--ink);
   line-height: 1.55;
   margin: 3px 0 0;
   overflow-wrap: anywhere;
@@ -89,7 +89,7 @@
   width: 54px;
   height: 5px;
   margin-inline-start: 6px;
-  accent-color: #447653;
+  accent-color: var(--green);
 }
 .project-contact-groups {
   display: grid;
@@ -101,7 +101,7 @@
 }
 .project-contact-groups h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 620;
   color: var(--ink);
 }
@@ -118,7 +118,7 @@
   min-width: 0;
   padding: 12px;
   border-radius: 6px;
-  background: #f4f7f3;
+  background: var(--list-hover);
 }
 .litigation-contacts > :last-child .project-info-fields > :first-child {
   grid-column: 1 / -1;
@@ -153,8 +153,8 @@
 .project-panel-heading small,
 .project-page .matter-section-heading small {
   margin-inline-start: 3px;
-  color: #6c7d6e;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 500;
 }
 .project-panel .matter-section-heading {
@@ -162,19 +162,47 @@
 }
 .project-panel .path-preview {
   margin-top: 15px;
+  background: var(--list-hover);
+  border-color: var(--line);
+}
+.project-folder-heading .section-label,
+.project-files-panel .path {
+  font-size: 13px;
+  color: var(--muted);
+}
+.project-files-panel .preview-name {
+  font-size: 15px;
+  color: var(--ink);
 }
 .project-files-panel .detail-drop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 80px;
   margin-top: 13px;
+  font-size: 15px;
+  text-align: center;
+  color: var(--ink);
+}
+.project-files-panel .detail-drop label {
+  position: static;
+}
+.project-files-panel .detail-drop input {
+  height: 100%;
+  margin: 0;
 }
 .project-files-panel .empty-files,
 .project-timeline-panel .matter-empty {
+  font-size: 14px;
+  color: var(--muted);
   line-height: 1.65;
   text-align: left;
 }
 .detail-loading {
   padding: 14px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 @container (max-width:760px) {
   .project-sections {
@@ -199,7 +227,7 @@
   .project-header .btn {
     padding: 7px 10px;
     min-height: 32px;
-    font-size: 12px;
+    font-size: 13px;
   }
   .project-sections {
     gap: 12px;

@@ -19,11 +19,13 @@ const statuses: [Status, string][] = [
   ['done', '已完成'],
 ];
 const deadlineCards = [
+  { key: 'all', label: '全部待办', icon: 'checkRing' },
   { key: 'today', label: '今日截止', icon: 'calendar' },
   { key: 'soon', label: '即将截止', icon: 'clock' },
   { key: 'overdue', label: '已经过期', icon: 'info' },
 ] as const;
-type Deadline = (typeof deadlineCards)[number]['key'];
+type DeadlineCard = (typeof deadlineCards)[number]['key'];
+type Deadline = Exclude<DeadlineCard, 'all'>;
 const upcomingDays = 3;
 
 function deadlineGroup(todo: Todo, today: string, upcomingEnd: string): Deadline | null {
@@ -33,14 +35,26 @@ function deadlineGroup(todo: Todo, today: string, upcomingEnd: string): Deadline
   return todo.due_date <= upcomingEnd ? 'soon' : null;
 }
 
-function ProjectLink({ project, open }: { project: TodoProject; open: (p: TodoProject) => void }) {
+function ProjectLink({ project, open, showFullName = false }: {
+  project: TodoProject;
+  open: (p: TodoProject) => void;
+  showFullName?: boolean;
+}) {
+  const label = showFullName
+    ? [
+        project.subject || '主体待补录',
+        project.company || '对方名称待补录',
+        project.title,
+        project.contract_number || '编号待补录',
+      ].join('-')
+    : project.title;
   return (
     <div className="todo-project-link">
       <button type="button" className="text-btn" onClick={() => open(project)}>
-        {project.title}
+        {label}
         <Icon name="open" size={12} />
       </button>
-      <small>{projectIdentity(project)}</small>
+      {!showFullName && <small>{projectIdentity(project)}</small>}
     </div>
   );
 }
@@ -357,7 +371,7 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
   const upcoming = new Date(today + 'T12:00:00');
   upcoming.setDate(upcoming.getDate() + upcomingDays);
   const upcomingEnd = localDate(upcoming);
-  const counts: Record<Deadline, number> = { today: 0, soon: 0, overdue: 0 };
+  const counts: Record<DeadlineCard, number> = { all: rows.length, today: 0, soon: 0, overdue: 0 };
   const matching: Todo[] = [];
   for (const todo of rows) {
     const group = deadlineGroup(todo, today, upcomingEnd);
@@ -418,15 +432,21 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
           </button>
         </Notice>
       )}
-      <div className="todo-deadline-cards" role="group" aria-label="按截止日期筛选未完成待办">
+      <div className="todo-deadline-cards" role="group" aria-label="待办概览及筛选">
         {deadlineCards.map(({ key, label, icon }) => (
           <button
             key={key}
-            className={'todo-deadline-card ' + key}
+            className="todo-deadline-card"
+            data-deadline={key}
             type="button"
-            aria-pressed={deadline === key}
+            aria-pressed={key === 'all' ? !activeStatus : deadline === key}
             onClick={() => {
-              setDeadline(current => current === key ? null : key);
+              if (key === 'all') {
+                setStatus('');
+                setDeadline(null);
+              } else {
+                setDeadline((current) => current === key ? null : key);
+              }
               setPage(1);
             }}
           >
@@ -551,7 +571,7 @@ export default function TodoPage({ token, projectId, onOpenProject, revision }: 
                   </div>
                   <div className="todo-project-cell">
                     {todo.project ? (
-                      <ProjectLink project={todo.project} open={onOpenProject} />
+                      <ProjectLink project={todo.project} open={onOpenProject} showFullName />
                     ) : (
                       <span className="todo-independent">独立待办</span>
                     )}
