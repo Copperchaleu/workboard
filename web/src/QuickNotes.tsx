@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, DateInput, Field, Icon, localDate, msg, Notice, nouns, type Kind } from './shared';
-import { ledgerKinds } from './TodoEditor';
+import { api, DateInput, Field, Icon, ledgerKinds, localDate, msg, Notice, nouns, type Kind } from './shared';
 import TodoProjectPicker, { projectLabel, type TodoProject } from './TodoProjectPicker';
 
 export interface QuickNote {

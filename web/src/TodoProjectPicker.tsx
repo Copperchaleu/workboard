@@ -14,7 +14,7 @@ export function projectLabel(project: TodoProject) {
   return [
     project.subject || '主体待补录',
     project.company || '对方名称待补录',
-    project.title,
+    project.title || '未命名项目',
     project.contract_number || '编号待补录',
   ].join('-');
 }
@@ -37,7 +37,7 @@ type SearchResult = {
   error: string;
 };
 
-function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
+function ProjectSearch({ kind, subjects, project, onSelect, itemName }: Props & { itemName: string }) {
   const [keyword, setKeyword] = useState('');
   const [subject, setSubject] = useState('');
   const [page, setPage] = useState(1);
@@ -78,7 +78,7 @@ function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
   return (
     <>
       <div className="todo-project-filters">
-        <Field label="搜索项目">
+        <Field label={'搜索' + itemName}>
           <input
             type="search"
             value={keyword}
@@ -105,7 +105,7 @@ function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
         </Field>
       </div>
       <div className="todo-project-search-results" aria-busy={!result}>
-        {!result && <p className="hint" role="status">正在搜索项目…</p>}
+        {!result && <p className="hint" role="status">正在搜索{itemName}…</p>}
         {result && 'error' in result && (
           <Notice>
             {result.error}{' '}
@@ -116,7 +116,7 @@ function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
           </Notice>
         )}
         {matches && (matches.items.length ? (
-          <ul className="todo-project-results" aria-label="项目搜索结果" key={query}>
+          <ul className="todo-project-results" aria-label={itemName + '搜索结果'} key={query}>
             {matches.items.map((item) => (
               <li key={item.id}>
                 <button type="button" aria-pressed={item.id === project?.id} onClick={() => onSelect(item)}>
@@ -127,14 +127,14 @@ function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
           </ul>
         ) : (
           <p className="hint" role="status">
-            {hasFilters ? '没有匹配的项目。' : '该台账暂无项目。'}
+            {hasFilters ? '没有匹配的' + itemName + '。' : itemName === '项目' ? '该台账暂无项目。' : '暂无该类型的台账记录。'}
             {hasFilters && (
               <button className="text-btn" type="button" onClick={clearFilters}>清除筛选</button>
             )}
           </p>
         ))}
         {(page > 1 || matches?.has_more) && (
-          <div className="pagination todo-project-pagination" aria-label="项目搜索分页">
+          <div className="pagination todo-project-pagination" aria-label={itemName + '搜索分页'}>
             <button type="button" disabled={page === 1 || !result} onClick={() => setPage(page - 1)}>上一页</button>
             <span>第 {page} 页</span>
             <button type="button" disabled={!matches?.has_more} onClick={() => setPage(page + 1)}>下一页</button>
@@ -145,22 +145,25 @@ function ProjectSearch({ kind, subjects, project, onSelect }: Props) {
   );
 }
 
-export default function TodoProjectPicker({ collapseOnSelect = false, ...props }: Props & { collapseOnSelect?: boolean }) {
+export default function TodoProjectPicker({ collapseOnSelect = false, itemName = '项目', ...props }: Props & {
+  collapseOnSelect?: boolean;
+  itemName?: '项目' | '台账';
+}) {
   const [searching, setSearching] = useState(!props.project);
   return (
-    <section className="todo-project-picker" aria-label="关联项目">
+    <section className="todo-project-picker" aria-label={'关联' + itemName}>
       {props.project && (
         <div className="todo-project-selected">
           <div>
-            <small>已选项目</small>
+            <small>已选{itemName}</small>
             <strong>{projectLabel(props.project)}</strong>
           </div>
           <button type="button" className="text-btn" aria-expanded={searching} onClick={() => setSearching(!searching)}>
-            {searching ? '收起搜索' : '更换项目'}
+            {searching ? '收起搜索' : '更换' + itemName}
           </button>
         </div>
       )}
-      {searching && <ProjectSearch {...props} onSelect={(project) => {
+      {searching && <ProjectSearch {...props} itemName={itemName} onSelect={(project) => {
         props.onSelect(project);
         if (collapseOnSelect) setSearching(false);
       }} />}

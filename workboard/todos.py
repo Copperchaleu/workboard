@@ -1,16 +1,21 @@
 """Personal tasks stored with the local registers and their backups."""
 
-from .store import StoreError, _date, _request_hash
+from .store import LEDGER_RECORDS_ONLY, StoreError, _date, _request_hash
 
 
-FIELDS = ("title", "note", "due_date", "done", "record_id")
+FIELDS = ("title", "note", "due_date", "done", "record_id", "project_id")
 PROJECT_SEARCH_FIELDS = ("title", "subject", "contract_number", "company")
 PROJECT_FIELDS = ("id", "kind", *PROJECT_SEARCH_FIELDS)
 PROJECT_PAGE_SIZE = 12
 SELECT_TODOS = """SELECT t.id,t.title,t.note,t.due_date,t.done,
     r.id AS project_id,r.kind AS project_kind,r.title AS project_title,r.subject AS project_subject,
-    r.contract_number AS project_contract_number,r.company AS project_company
-    FROM todos AS t LEFT JOIN records AS r ON r.id=t.record_id"""
+    r.contract_number AS project_contract_number,r.company AS project_company,
+    p.id AS managed_project_id,p.title AS managed_project_title,
+    p.subject AS managed_project_subject,p.company AS managed_project_company
+    FROM todos AS t
+    LEFT JOIN records AS r ON r.id=t.record_id
+    LEFT JOIN project_record_links AS l ON l.record_id=t.record_id
+    LEFT JOIN projects AS p ON p.id=COALESCE(t.project_id,l.project_id) AND p.deleted_at IS NULL"""
 
 
 def _changes(payload):
@@ -30,9 +35,10 @@ def _changes(payload):
         result["due_date"] = None if due in (None, "") else _date(due)
     if "done" in result and type(result["done"]) is not bool:
         raise StoreError("请选择待办是否已完成。")
-    project_id = result.get("record_id")
-    if project_id is not None and (type(project_id) is not int or not 0 < project_id < 2**63):
-        raise StoreError("请选择有效的关联项目。")
+    for field in ("record_id", "project_id"):
+        linked_id = result.get(field)
+        if linked_id is not None and (type(linked_id) is not int or not 0 < linked_id < 2**63):
+            raise StoreError("请选择有效的关联项目或台账。")
     return result
 
 
@@ -40,8 +46,11 @@ def _view(row):
     project = None
     if row["project_id"] is not None:
         project = {key: row["project_" + key] for key in PROJECT_FIELDS}
-    return {"id": row["id"], "title": row["title"], "note": row["note"],
-            "due_date": row["due_date"], "done": bool(row["done"]), "project": project}
+    result = {"id": row["id"], "title": row["title"], "note": row["note"],
+              "due_date": row["due_date"], "done": bool(row["done"]), "project": project}
+    if row["managed_project_id"] is not None:
+        result["managed_project"] = {key: row["managed_project_" + key] for key in ("id", "title", "subject", "company")}
+    return result
 
 
 def _get(db, todo_id):
@@ -53,14 +62,24 @@ def _get(db, todo_id):
 
 def _check_project(db, changes):
     record_id = changes.get("record_id")
-    if record_id is not None and not db.execute("SELECT 1 FROM records WHERE id=?", (record_id,)).fetchone():
+    project_id = changes.get("project_id")
+    if record_id is not None and not db.execute(
+            f"SELECT 1 FROM records WHERE id=? AND {LEDGER_RECORDS_ONLY}", (record_id,)).fetchone():
+        raise StoreError("关联台账已删除或不存在。", 404)
+    if project_id is not None and not db.execute(
+            "SELECT 1 FROM projects WHERE id=? AND deleted_at IS NULL", (project_id,)).fetchone():
         raise StoreError("关联项目已删除或不存在。", 404)
+    if record_id is not None and project_id is not None and not db.execute(
+            "SELECT 1 FROM project_record_links WHERE record_id=? AND project_id=?", (record_id, project_id)).fetchone():
+        raise StoreError("关联台账不属于所选项目。", 409)
 
 
 def _insert(db, data, request_key, fingerprint):
     _check_project(db, data)
-    row = db.execute("""INSERT INTO todos(title,note,due_date,done,record_id,request_key,initial_hash)
-        VALUES(?,?,?,?,?,?,?)""", (*(data[key] for key in FIELDS), request_key, fingerprint))
+    values = {**data, "request_key": request_key, "initial_hash": fingerprint}
+    fields = ",".join(values)
+    params = ",".join("?" for _ in values)
+    row = db.execute(f"INSERT INTO todos({fields}) VALUES({params})", tuple(values.values()))
     return row.lastrowid
 
 
@@ -72,12 +91,26 @@ def create_promise_todo(db, record_id, event_id, event):
     _insert(db, data, key, _request_hash(data))
 
 
+def project_note_todo(project_id, note, title, due_date):
+    return _changes({"title": title if title is not None else "跟进项目", "note": note, "due_date": due_date,
+                     "done": False, "record_id": None, "project_id": project_id})
+
+
+def create_project_note_todo(db, note_id, data):
+    key = f"project-note:{note_id}".encode("ascii")
+    return _insert(db, data, key, _request_hash(data))
+
+
 class Todos:
     def __init__(self, store):
         self.store = store
+        with self.store._session() as db:
+            if "project_id" not in {column["name"] for column in db.execute("PRAGMA table_info(todos)")}:
+                db.execute("ALTER TABLE todos ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL")
+            db.execute("CREATE INDEX IF NOT EXISTS todos_managed_project ON todos(project_id)")
 
     def projects(self, kind, q="", subject="", no_subject=False, page=1):
-        filters = ["kind=:kind"]
+        filters = ["kind=:kind", LEDGER_RECORDS_ONLY]
         params = {"kind": kind, "limit": PROJECT_PAGE_SIZE + 1,
                   "offset": min((page - 1) * PROJECT_PAGE_SIZE, 2**63 - 1)}
         if subject:
@@ -101,11 +134,11 @@ class Todos:
             """, params).fetchall()
         return {"items": [dict(row) for row in rows[:PROJECT_PAGE_SIZE]], "has_more": len(rows) > PROJECT_PAGE_SIZE}
 
-    def list(self, q="", status=None, kind=None, record_id=None):
+    def list(self, q="", status=None, kind=None, record_id=None, project_id=None):
         filters = []
         params = []
         for column, value in (("t.done", None if status is None else status == "done"),
-                              ("r.kind", kind), ("t.record_id", record_id)):
+                              ("r.kind", kind), ("t.record_id", record_id), ("p.id", project_id)):
             if value is not None:
                 filters.append(f"{column}=?")
                 params.append(value)
@@ -117,7 +150,8 @@ class Todos:
             results = []
             for row in db.execute(SELECT_TODOS + where + order, params):
                 if text and not any(text in (row[key] or "").casefold() for key in (
-                    "title", "note", "project_title", "project_contract_number", "project_subject", "project_company"
+                    "title", "note", "project_title", "project_contract_number", "project_subject", "project_company",
+                    "managed_project_title", "managed_project_subject", "managed_project_company",
                 )):
                     continue
                 results.append(_view(row))
@@ -132,6 +166,8 @@ class Todos:
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
             raise StoreError("缺少有效的待办请求编号。")
         data = _changes({"title": "", "note": "", "due_date": None, "done": False, "record_id": None, **payload})
+        if data.get("project_id") is None:
+            data.pop("project_id", None)  # Preserve request fingerprints for existing record-linked todos.
         fingerprint = _request_hash(data)
         with self.store._session() as db:
             self.store._settle(db)
@@ -149,7 +185,11 @@ class Todos:
         with self.store._session() as db:
             self.store._settle(db)
             if changes:
-                _check_project(db, changes)
+                if {"record_id", "project_id"} & changes.keys():
+                    links = db.execute("SELECT record_id,project_id FROM todos WHERE id=?", (todo_id,)).fetchone()
+                    if links is None:
+                        raise StoreError("未找到这条待办。", 404)
+                    _check_project(db, {**dict(links), **changes})
                 assignments = ", ".join(f"{field}=?" for field in changes)
                 db.execute(f"UPDATE todos SET {assignments} WHERE id=?", (*changes.values(), todo_id))
             return _get(db, todo_id)

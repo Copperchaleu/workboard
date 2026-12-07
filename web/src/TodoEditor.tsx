@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { api, DateInput, Field, Icon, Modal, msg, Notice, nouns, type Kind } from './shared';
+import { api, DateInput, Field, Icon, ledgerKinds, Modal, msg, Notice, nouns, type Kind } from './shared';
 import TodoProjectPicker, { type TodoProject } from './TodoProjectPicker';
 
 export interface Todo {
@@ -10,7 +10,6 @@ export interface Todo {
   done: boolean;
   project: TodoProject | null;
 }
-export const ledgerKinds: Kind[] = ['contract', 'archive', 'collection', 'litigation'];
 export function projectIdentity(project: TodoProject) {
   return [
     nouns[project.kind].label,

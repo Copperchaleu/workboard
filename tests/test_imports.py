@@ -1,5 +1,6 @@
 import asyncio
 import errno
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from workboard import imports
 from workboard.backup import BackupManager
-from workboard.imports import import_file
+from workboard.imports import import_file, import_folder
 from workboard.store import Store, StoreError
 
 
@@ -37,6 +38,49 @@ class FileImports(unittest.IsolatedAsyncioTestCase):
     def upload(self, name, data):
         return import_file(self.store, self.record_id, quote(name, safe=""), data,
                            content_type="application/octet-stream")
+
+    def upload_folder(self, name, entries, content=b""):
+        manifest = json.dumps(entries, ensure_ascii=False).encode()
+        return import_folder(self.store, self.record_id, quote(name, safe=""), str(len(manifest)),
+                             chunks(manifest[:7], b"", manifest[7:] + content[:1], content[1:]),
+                             content_type="application/octet-stream")
+
+    async def test_folder_checks_manifest_tree_and_length_before_publication(self):
+        for entries, content in (
+            ([{"path": "../越界.txt", "size": 3}], b"abc"),
+            ([{"path": "/本机.txt", "size": 3}], b"abc"),
+            ([{"path": "A", "size": None}, {"path": "a/x.txt", "size": 3}], b"abc"),
+            ([{"path": "x.txt", "size": 3}, {"path": "X.txt", "size": 3}], b"abcabc"),
+            ([{"path": "x.txt", "size": 3}], b"ab"),
+            ([{"path": "x.txt", "size": 3}], b"abcd"),
+        ):
+            with self.subTest(entries=entries, content=content), self.assertRaises(StoreError):
+                await self.upload_folder("证据", entries, content)
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertEqual(list(self.state.glob(".upload-*")), [])
+
+        empty = await self.upload_folder("空目录", [])
+        self.assertEqual(empty, {"name": "空目录", "file_count": 0})
+        self.assertTrue((self.folder / "空目录").is_dir())
+
+    async def test_external_volume_folder_publication_and_index_rollback(self):
+        rename = imports._rename
+
+        def external_rename(source, target):
+            if source.parent.parent == self.state:
+                raise OSError(errno.EXDEV, "different volumes")
+            return rename(source, target)
+
+        entries = [{"path": "子目录", "size": None}, {"path": "子目录/原件.txt", "size": 3}]
+        with mock.patch.object(imports, "_rename", side_effect=external_rename):
+            result = await self.upload_folder("已存入", entries, b"abc")
+            self.assertEqual(result, {"name": "已存入", "file_count": 1})
+            with mock.patch.object(self.store, "_scan", return_value="目录被锁定"):
+                with self.assertRaisesRegex(StoreError, "索引"):
+                    await self.upload_folder("回滚", entries, b"def")
+        self.assertEqual((self.folder / "已存入" / "子目录" / "原件.txt").read_bytes(), b"abc")
+        self.assertFalse((self.folder / "回滚").exists())
+        self.assertEqual(list(self.folder.parent.glob(".workboard-upload-*")), [])
 
     async def test_concurrent_same_names_preserve_original_and_searchable_copies(self):
         original = self.folder / "审核函.pdf"

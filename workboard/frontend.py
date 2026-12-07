@@ -257,8 +257,10 @@ def _prepare(project):
     deps = [_fingerprint(project, [project / "package.json", lock]), *tools.identity]
     packages = json.loads(lock.read_bytes())["packages"]
     ready = _deps_ready(project, packages)
-    if deps != stamp.get("dependencies") or not ready:
-        adopting = "dependencies" not in stamp and ready and _native_deps_work(tools, project)
+    stamped_dependencies = stamp.get("dependencies")
+    if deps != stamped_dependencies or not ready:
+        same_toolchain = isinstance(stamped_dependencies, list) and stamped_dependencies[1:] == tools.identity
+        adopting = (stamped_dependencies is None or same_toolchain) and ready and _native_deps_work(tools, project)
         if not adopting:
             print("正在按锁文件安装前端依赖…", flush=True)
             _npm(tools, project, ["ci", "--include=dev"], "前端依赖安装失败。请检查 npm 网络连接、磁盘空间及上方日志，然后重新启动。")

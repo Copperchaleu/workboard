@@ -1,10 +1,17 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 export type Kind = 'contract' | 'archive' | 'collection' | 'litigation';
+export type NavigationKey = 'todos' | 'projects' | 'accounts' | Kind;
+export const ledgerKinds: readonly Kind[] = ['contract', 'archive', 'collection', 'litigation'];
 export type MatterKind = 'collection' | 'litigation';
 export const isMatter = (kind: Kind): kind is MatterKind => kind === 'collection' || kind === 'litigation';
 export type ID = number | string;
 export const types = ['采购合同', '销售合同', '其他合同'];
+export function registrationDateLabel(kind: Kind) {
+  if (kind === 'contract') return '审核日期';
+  if (kind === 'archive') return '合同生效日期';
+  return '立项日期';
+}
 export interface MatterRegistration {
   sales_name?: string;
   sales_contact?: string;
@@ -54,10 +61,16 @@ export interface Entry extends EntryData {
   timeline?: MatterEvent[];
   recovered_amount?: string;
   latest_communication?: Pick<MatterEvent, 'event_date' | 'note'> | null;
+  managed_project?: { id: number; title: string };
+}
+export function projectTitle(project: Pick<EntryData, 'title' | 'contract_number'> & Partial<Pick<EntryData, 'contract_type'>>) {
+  return project.title || project.contract_type || project.contract_number || '未命名项目';
 }
 export interface Settings {
   workspace: string | null;
   subjects: string[];
+  navigation_order?: NavigationKey[];
+  contract_types?: string[];
   backup_dir: string;
   backup_time: string;
   backup_keep: number;
@@ -159,6 +172,7 @@ export const nouns = {
   litigation: { label: '诉讼仲裁', create: '新建诉讼仲裁项目', short: '诉讼仲裁', record: '诉讼仲裁项目' },
 };
 const shapes = {
+  grip: <path strokeWidth="3" strokeLinecap="round" d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" />,
   collection: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6M6 16h4"/></>,
   litigation: <><path d="M12 3v17M6 21h12M4 6h16M6 6l-3 7h6zM18 6l-3 7h6z"/><path d="M3 13a3 3 0 0 0 6 0m6 0a3 3 0 0 0 6 0"/></>,
   contract: (
@@ -218,6 +232,27 @@ const shapes = {
       <rect x="3.5" y="5" width="17" height="16" rx="2" />
       <path d="M7.5 3v4M16.5 3v4M3.5 10h17M8 14h3" />
     </>
+  ),
+  qrCode: (
+    <>
+      <path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3v3h-6v-3" />
+      <path d="M6 6h.01M18 6h.01M6 18h.01M21 13v2M13 12v2M17 12h1" />
+    </>
+  ),
+  accounts: (
+    <>
+      <circle cx="8" cy="9" r="4.5" />
+      <path d="m11.5 12.5 8 8m-2-2 2.5-2.5m-5.5-.5 2.5-2.5" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  eyeOff: (
+    <path d="m3 3 18 18M9.4 6.4a10 10 0 0 1 2.6-.4c6.5 0 10 6 10 6a15 15 0 0 1-3.2 3.6M15.2 17.5a10 10 0 0 1-3.2.5c-6.5 0-10-6-10-6a14 14 0 0 1 4.2-4.2" />
   ),
   docs: (
     <>
@@ -355,6 +390,7 @@ export function Modal({
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         if (!locked) onClose();
       }}
     >

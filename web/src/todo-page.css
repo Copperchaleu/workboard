@@ -166,10 +166,18 @@
 .todo-page .page-heading .todo-project-link button {
   font-size: 15px;
 }
+.todo-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+  min-width: 0;
+}
 .todo-count {
   font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .todo-deadline-cards {
   display: grid;

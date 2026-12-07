@@ -4,19 +4,29 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "tsc -p web/tsconfig.json && vite build web",
+    "build": "vue-tsc --noEmit -p web/tsconfig.json && vite build web",
     "dev": "node scripts/start.mjs",
     "test": "node scripts/start.mjs --test"
   },
   "dependencies": {
-    "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "element-plus": "2.14.9",
+    "qrcode": "1.5.4",
+    "vue": "3.5.47"
   },
   "devDependencies": {
-    "@types/react": "19.2.17",
-    "@types/react-dom": "19.2.3",
+    "@types/node": "22.20.4",
+    "@types/qrcode": "1.5.6",
+    "@vitejs/plugin-vue": "https://registry.npmjs.org/@vitejs/plugin-vue/-/plugin-vue-6.0.8.tgz",
     "typescript": "5.9.3",
-    "vite": "7.2.2"
+    "vite": "7.2.2",
+    "vue-tsc": "https://registry.npmjs.org/vue-tsc/-/vue-tsc-2.2.12.tgz"
   },
-  "engines": {"node": ">=22.12.0"}
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "overrides": {
+    "minimatch@9": {
+      "brace-expansion": "2.1.4"
+    }
+  }
 }

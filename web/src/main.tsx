@@ -1,27 +1,37 @@
-import { useEffect, useRef, useState, type ComponentProps, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent } from 'react';
 import { createRoot } from 'react-dom/client';
+import { attachmentCount, droppedAttachments, selectedFiles, type Attachment } from './attachments';
 import Details from './Details';
 import EntryForm from './EntryForm';
+import { ledgerColumns, LedgerSortHeader, sortLedgerRows, type LedgerSort, type SortField } from './LedgerSort';
+import type { ProjectRecordTarget } from './managed-projects';
 import MatterForm from './MatterForm';
+import Navigation, { navigationLabel } from './Navigation';
+import ProjectManagement from './ProjectManagement';
 import SettingsDialog, { type SettingsTab } from './SettingsDialog';
 import TodoPage, { type TodoProject } from './TodoPage';
-import { ChooseDestination, copyFiles, DeleteRecord, droppedFiles } from './RecordActions';
+import WorkAccountsPage from './WorkAccountsPage';
+import { ChooseDestination, copyAttachments, DeleteRecord } from './RecordActions';
 import {
   api,
   DateInput,
   Field,
   Icon,
   isMatter,
+  ledgerKinds,
   Modal,
   msg,
   Notice,
   nouns,
+  projectTitle,
+  registrationDateLabel,
   Status,
   types,
   type Entry,
   type IconName,
   type ID,
   type Kind,
+  type NavigationKey,
   type Settings,
 } from './shared';
 import './styles.css';
@@ -42,14 +52,23 @@ const blank = {
   availability: '',
 };
 type Filters = typeof blank;
+type FormLayer = {
+  mode: 'form'; row?: Entry; archiveFrom?: Entry; managedRecord?: ProjectRecordTarget;
+  returnToList?: boolean; managingSubjects?: boolean;
+};
 type Layer =
-  | { mode: 'settings'; firstTab?: SettingsTab; thenCreate?: boolean }
-  | { mode: 'form'; row?: Entry; returnToList?: boolean; managingSubjects?: boolean }
+  | { mode: 'settings'; firstTab?: SettingsTab; nextForm?: FormLayer }
+  | FormLayer
   | { mode: 'delete'; row: Entry }
-  | { mode: 'destination'; files: File[] }
+  | { mode: 'destination'; attachments: Attachment[] }
   | { mode: 'import'; launchHash: string; destination?: string }
   | null;
-const sections: Kind[] = ['contract', 'archive', 'collection', 'litigation'];
+const defaultSort: LedgerSort = { field: 'date', direction: 'descending' };
+const matterSortOptions: (LedgerSort & { label: string })[] = [
+  { ...defaultSort, label: '立项日期从新到旧' },
+  { field: 'priority', direction: 'ascending', label: '优先级从高到低' },
+  { field: 'progress', direction: 'ascending', label: '完成进度从低到高' },
+];
 function readId(value: string | null | undefined) {
   const number = Number(value);
   return /^[1-9]\d*$/.test(value ?? '') && Number.isSafeInteger(number) ? number : null;
@@ -57,14 +76,17 @@ function readId(value: string | null | undefined) {
 function readRoute() {
   const [path, search] = window.location.hash.slice(1).split('?', 2);
   const [section, id, ...extra] = path.split('/');
-  const registeredKind = sections.find(item => item === section);
+  const registeredKind = ledgerKinds.find(item => item === section);
   const kind = registeredKind ?? 'contract';
   const projectId = registeredKind && !extra.length ? readId(id) : null;
-  const todoPage = path === 'todos';
+  const todoPage = path === '' || path === 'todos';
+  const accountsPage = path === 'accounts';
+  const managementPage = section === 'projects';
+  const managedProjectId = managementPage && !extra.length ? readId(id) : null;
   const todoQuery = new URLSearchParams(search);
   const todoProjectId = todoPage ? readId(todoQuery.get('project')) : null;
   const todoNotes = todoPage && todoProjectId === null && todoQuery.get('view') === 'notes';
-  return { kind, projectId, todoPage, todoProjectId, todoNotes };
+  return { kind, projectId, todoPage, todoProjectId, todoNotes, accountsPage, managementPage, managedProjectId };
 }
 const projectHref = (kind: Kind, id: ID) => '#' + kind + '/' + id;
 const descriptions: Record<Kind, string> = {
@@ -177,7 +199,10 @@ function RecentCommunication({ communication }: { communication: Entry['latest_c
   );
 }
 function App() {
-  const [{ kind, projectId, todoPage, todoProjectId, todoNotes }, setRoute] = useState(readRoute);
+  const [{ kind, projectId, todoPage, todoProjectId, todoNotes, accountsPage, managementPage, managedProjectId },
+    setRoute] = useState(readRoute);
+  const section = todoPage ? 'todos' : accountsPage ? 'accounts' : managementPage ? 'projects' : kind;
+  const ledgerPage = !todoPage && !accountsPage && !managementPage;
   const [menu, setMenu] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState('');
@@ -187,8 +212,13 @@ function App() {
   });
   const matter = isMatter(kind);
   const collection = kind === 'collection';
-  const [matterSort, setMatterSort] = useState({ collection: 'date', litigation: 'date' });
-  const dateLabelForPage = matter ? '立项日期' : kind === 'archive' ? '合同生效日期' : '业务日期';
+  const [sortByKind, setSortByKind] = useState<Partial<Record<Kind, LedgerSort>>>({});
+  const sort = sortByKind[kind] ?? defaultSort;
+  const columns = ledgerColumns(kind);
+  const dateLabelForPage = registrationDateLabel(kind);
+  const sortPreset = matter ? matterSortOptions.find(option => option.field === sort.field && option.direction === sort.direction) : undefined;
+  const sortLabel = columns.find(column => column.field === sort.field)?.label ?? (sort.field === 'date' ? dateLabelForPage : '完成进度');
+  const sortSummary = sortPreset?.label ?? `按${sortLabel}${sort.direction === 'ascending' ? '升序' : '降序'}`;
   const filters = byKind[kind];
   const [advanced, setAdvanced] = useState(false);
   const [all, setAll] = useState<Entry[]>([]);
@@ -203,14 +233,21 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [layer, setLayer] = useState<Layer>(null);
   const [page, setPage] = useState(1);
-  const [draftFiles, setDraftFiles] = useState<File[]>([]);
+  const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
   const [hoverRow, setHoverRow] = useState<string | null>(null);
+  const [readingDrop, setReadingDrop] = useState(false);
   const [progress, setProgress] = useState('');
   const [importResult, setImportResult] = useState('');
   const [fileRevision, setFileRevision] = useState(0);
   const importing = useRef(false);
+  const readingDropRef = useRef(false);
+  const savingEntry = useRef(false);
+  const currentLayer = useRef(layer);
+  currentLayer.current = layer;
   const workspace = settings?.workspace;
   const subjects = settings?.subjects ?? [];
+  const contractTypes = settings?.contract_types ?? types;
+  const customContractTypes = contractTypes.filter(name => !types.includes(name));
   const query = new URLSearchParams({ kind });
   for (const [key, val] of Object.entries(filters))
     if (val.trim() && key !== 'availability' && key !== 'subject') query.set(key, val.trim());
@@ -244,7 +281,7 @@ function App() {
       setRoute(readRoute());
       setMenu(false);
       setLayer(current => current?.mode === 'import' && importing.current ? current : null);
-      setDraftFiles([]);
+      setDraftAttachments([]);
       setHoverRow(null);
       setNote('');
       setRefreshIssue('');
@@ -254,7 +291,7 @@ function App() {
   }, []);
   useEffect(() => {
     if (!todoNotes) window.scrollTo(0, 0);
-  }, [kind, projectId, todoPage, todoProjectId, todoNotes]);
+  }, [section, projectId, managedProjectId, todoProjectId, todoNotes]);
   useEffect(() => setAdvanced(false), [kind]);
   useEffect(() => {
     const controller = new AbortController();
@@ -272,7 +309,7 @@ function App() {
     const controller = new AbortController();
     setStatsLoading(true);
     setStatsError('');
-    if (!workspace || todoPage || projectId !== null) {
+    if (!workspace || !ledgerPage || projectId !== null) {
       setAll([]);
       setStatsLoading(false);
       return;
@@ -291,12 +328,12 @@ function App() {
         if (!controller.signal.aborted) setStatsLoading(false);
       });
     return () => controller.abort();
-  }, [kind, workspace, tick, projectId, todoPage]);
+  }, [kind, workspace, tick, projectId, ledgerPage]);
   useEffect(() => {
     const controller = new AbortController();
     setQueryLoading(true);
     setError('');
-    if (!workspace || todoPage || projectId !== null || !hasServerFilters || badFilter) {
+    if (!workspace || !ledgerPage || projectId !== null || !hasServerFilters || badFilter) {
       setRows([]);
       setQueryLoading(false);
       return;
@@ -320,7 +357,7 @@ function App() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [workspace, queryString, hasServerFilters, badFilter, tick, projectId, todoPage]);
+  }, [workspace, queryString, hasServerFilters, badFilter, tick, projectId, ledgerPage]);
   useEffect(() => {
     setPage(1);
   }, [filters, kind, workspace]);
@@ -339,10 +376,26 @@ function App() {
       },
     }));
   const reset = () => setByKind((prev) => ({ ...prev, [kind]: { ...blank } }));
-  const newEntry = () => {
-    setDraftFiles([]);
-    setLayer(workspace ? { mode: 'form' } : { mode: 'settings', thenCreate: true });
-  };
+  function setSort(next: LedgerSort) {
+    setSortByKind(previous => ({ ...previous, [kind]: next }));
+    setPage(1);
+  }
+  function sortColumn(field: SortField) {
+    setSort({ field, direction: sort.field === field && sort.direction === 'ascending' ? 'descending' : 'ascending' });
+  }
+  async function saveNavigation(order: NavigationKey[]) {
+    if (!settings) throw new Error('工作台尚未连接。');
+    const saved = await api<{ navigation_order: NavigationKey[] }>('/settings/navigation', {
+      method: 'PUT', data: { navigation_order: order }, token: settings.token,
+    });
+    setSettings(previous => previous && { ...previous, navigation_order: saved.navigation_order });
+  }
+  function startEntry(form: FormLayer, attachments: Attachment[] = []) {
+    setDraftAttachments(attachments);
+    setNote('');
+    setLayer(workspace ? form : { mode: 'settings', nextForm: form });
+  }
+  const newEntry = () => startEntry({ mode: 'form' });
   function showProjectTodos(id: ID) {
     setLayer(null);
     window.location.hash = 'todos?project=' + encodeURIComponent(id);
@@ -354,57 +407,74 @@ function App() {
     setLayer(null);
     if (destination && launchHash === window.location.hash) window.location.hash = destination;
   }
-  async function importInto(id: ID, files: File[], destination?: string) {
-    if (!files.length || !settings || importing.current) return;
+  async function importInto(id: ID, attachments: Attachment[], destination?: string) {
+    if (!attachments.length || !settings || importing.current) return;
     importing.current = true;
     setNote('');
     setImportResult('');
-    setProgress('正在准备文件…');
+    setProgress('正在准备存入…');
     const importLayer = { mode: 'import' as const, destination, launchHash: window.location.hash };
     setLayer(importLayer);
     try {
-      const result = await copyFiles(id, files, settings.token, setProgress);
+      const result = await copyAttachments(id, attachments, settings.token, setProgress);
       setTick(x => x + 1);
-      if (result.count) setFileRevision(x => x + 1);
+      if (result.fileCount || result.folderCount) setFileRevision(x => x + 1);
       setProgress('');
+      const summary = '已存入 ' + attachmentCount(result.fileCount, result.folderCount) + '。';
       if (result.failures.length || result.renamed.length) {
-        setImportResult([`已存入 ${result.count} 个文件。`, ...result.renamed.map(s => '同名文件已另存：' + s), ...result.failures].join('\n'));
+        setImportResult([summary, ...result.renamed, ...result.failures].join('\n'));
       } else {
         finishImport(importLayer);
-        setNote(`已存入 ${result.count} 个文件。`);
+        setNote(summary);
       }
     } finally { importing.current = false; }
   }
   function targetRow(event: DragEvent) {
     return event.target instanceof Element ? event.target.closest('tr[data-record-id]')?.getAttribute('data-record-id') ?? null : null;
   }
-  function drop(event: DragEvent) {
+  async function drop(event: DragEvent) {
     if (!Array.from(event.dataTransfer.types).includes('Files')) return;
     event.preventDefault();
     setHoverRow(null);
-    if (importing.current || !settings) return;
-    const files = droppedFiles(event.dataTransfer);
-    if (!files.length) { setNote('请拖入文件，可同时选择多个文件。'); return; }
-    if (layer?.mode === 'form') {
-      if (!layer.managingSubjects) setDraftFiles(items => [...items, ...files]);
-      return;
-    }
-    if (layer?.mode === 'destination') { setLayer({mode: 'destination', files: [...layer.files, ...files]}); return; }
-    if (layer || todoPage) return;
-    if (projectId !== null) {
+    if (!settings || (!ledgerPage && layer?.mode !== 'form') || importing.current || readingDropRef.current || savingEntry.current) return;
+    if (layer && layer.mode !== 'destination' && (layer.mode !== 'form' || layer.managingSubjects)) return;
+    if (!layer && event.target instanceof Element && event.target.closest('dialog[open]')) return;
+    let recordId: ID | null = null;
+    if (!layer && projectId !== null) {
       const target = event.target instanceof Element
         ? event.target.closest<HTMLElement>('[data-project-drop]')
         : null;
-      if (target?.dataset.projectDrop === kind) void importInto(projectId, files);
-      return;
+      if (target?.dataset.projectDrop !== kind) return;
+      recordId = projectId;
+    } else if (!layer) {
+      recordId = targetRow(event);
     }
-    const row = targetRow(event);
-    if (row) { void importInto(row, files); return; }
-    if (workspace && (statsLoading || statsError || all.some(item => item.kind === kind))) {
-      setLayer({ mode: 'destination', files });
-    } else {
-      setDraftFiles(files);
-      setLayer(workspace ? { mode: 'form' } : { mode: 'settings', thenCreate: true });
+    const launchHash = window.location.hash;
+    const stillHere = () => launchHash === window.location.hash && layer === currentLayer.current;
+    readingDropRef.current = true;
+    setReadingDrop(true);
+    setNote('');
+    try {
+      const attachments = await droppedAttachments(event.dataTransfer);
+      if (!stillHere() || importing.current) return;
+      if (!attachments.length) {
+        setNote('请拖入文件或文件夹。');
+      } else if (layer?.mode === 'form') {
+        setDraftAttachments(items => [...items, ...attachments]);
+      } else if (layer?.mode === 'destination') {
+        setLayer({ mode: 'destination', attachments: [...layer.attachments, ...attachments] });
+      } else if (recordId !== null) {
+        void importInto(recordId, attachments);
+      } else if (workspace && (statsLoading || statsError || all.some(item => item.kind === kind))) {
+        setLayer({ mode: 'destination', attachments });
+      } else {
+        startEntry({ mode: 'form' }, attachments);
+      }
+    } catch (err) {
+      if (stillHere()) setNote(msg(err));
+    } finally {
+      readingDropRef.current = false;
+      setReadingDrop(false);
     }
   }
   function openSettings(firstTab: SettingsTab = 'workspace') {
@@ -440,13 +510,11 @@ function App() {
       setRefreshing(false);
     }
   }
-  const visible = (hasServerFilters ? rows : all).filter(
-    (row) => !filters.availability || row.available === (filters.availability === 'online'),
-  );
-  if (matter && matterSort[kind] === 'priority')
-    visible.sort((a, b) => (a.priority || '').localeCompare(b.priority || ''));
-  if (matter && matterSort[kind] === 'progress')
-    visible.sort((a, b) => Number(a.progress) - Number(b.progress));
+  const sourceRows = hasServerFilters ? rows : all;
+  const availability = filters.availability;
+  const visible = useMemo(() => sortLedgerRows(sourceRows.filter(
+    (row) => !availability || row.available === (availability === 'online'),
+  ), sort), [sourceRows, availability, sort]);
   const pageCount = Math.max(1, Math.ceil(visible.length / 12));
   const currentPage = Math.min(page, pageCount);
   const sliced = visible.slice((currentPage - 1) * 12, currentPage * 12);
@@ -481,32 +549,8 @@ function App() {
             <span>个人工作空间</span>
           </div>
         </div>
-        <nav className="navigation" aria-label="业务导航">
-          <div className="nav-label">业务工作区</div>
-          <a
-            href="#todos"
-            className={'nav-link ' + (todoPage ? 'active' : '')}
-            aria-current={todoPage ? 'page' : undefined}
-            onClick={() => setMenu(false)}
-          >
-            <Icon name="checkRing" size={20} />
-            我的待办
-            {todoPage && <span className="nav-dot" />}
-          </a>
-          {sections.map((item) => (
-            <a
-              key={item}
-              href={'#' + item}
-              className={'nav-link ' + (!todoPage && kind === item ? 'active' : '')}
-              aria-current={!todoPage && kind === item ? 'page' : undefined}
-              onClick={() => setMenu(false)}
-            >
-              <Icon name={item} size={20} />
-              {nouns[item].label}
-              {!todoPage && kind === item && <span className="nav-dot" />}
-            </a>
-          ))}
-        </nav>
+        <Navigation active={section} order={settings?.navigation_order}
+          ready={Boolean(settings)} close={() => setMenu(false)} save={saveNavigation} />
         <div className="sidebar-bottom">
           <div className="workspace-state">
             <span className="host-icon">
@@ -536,8 +580,8 @@ function App() {
             <Icon name="dash" size={15} />
             <span>个人工作台</span>
             <i>/</i>
-            <strong>{todoPage ? '我的待办' : labels.label}</strong>
-            {projectId !== null && <><i>/</i><span>项目详情</span></>}
+            <strong>{navigationLabel(section)}</strong>
+            {(projectId !== null || managedProjectId !== null) && <><i>/</i><span>项目详情</span></>}
           </div>
           <div className="today">
             <Icon name="calendar" size={15} />
@@ -556,6 +600,12 @@ function App() {
               onOpenProject={openTodoProject}
             /> : connectionState}
           </main>
+        ) : accountsPage ? (
+          <main>{settings ? <WorkAccountsPage token={settings.token} /> : connectionState}</main>
+        ) : managementPage ? (
+          <main>{settings ? <ProjectManagement id={managedProjectId} token={settings.token}
+            revision={fileRevision} subjects={subjects} manageSubjects={() => openSettings('subjects')}
+            createRecord={target => startEntry({ mode: 'form', managedRecord: target })} /> : connectionState}</main>
         ) : projectId !== null ? (
           <main>
             {settings ? <Details
@@ -564,10 +614,17 @@ function App() {
               id={projectId}
               fileRevision={fileRevision}
               token={settings.token}
+              subjects={subjects}
               onClose={() => { window.location.hash = '#' + kind; }}
               showTodos={showProjectTodos}
-              edit={(row) => { setDraftFiles([]); setLayer({ mode: 'form', row }); }}
-              addFiles={files => void importInto(projectId, files)}
+              edit={(row) => { setDraftAttachments([]); setNote(''); setLayer({ mode: 'form', row }); }}
+              createArchive={(row) => {
+                setDraftAttachments([]);
+                setNote('');
+                setLayer({ mode: 'form', archiveFrom: row });
+              }}
+              readingAttachments={readingDrop}
+              addFiles={files => void importInto(projectId, selectedFiles(files))}
               changed={() => setTick(x => x + 1)}
             /> : connectionState}
           </main>
@@ -650,10 +707,12 @@ function App() {
                 筛选{extraCount > 0 && <b>{extraCount}</b>}
               </button>
               {matter && <select aria-label="项目排序" className="matter-sort"
-                value={matterSort[kind]} onChange={e => { setMatterSort({ ...matterSort, [kind]: e.target.value }); setPage(1); }}>
-                <option value="date">立项日期从新到旧</option>
-                <option value="priority">优先级从高到低</option>
-                <option value="progress">完成进度从低到高</option>
+                value={sortPreset?.field ?? ''} onChange={e => {
+                  const option = matterSortOptions.find(item => item.field === e.target.value);
+                  if (option) setSort(option);
+                }}>
+                {!sortPreset && <option value="" disabled>{sortSummary}</option>}
+                {matterSortOptions.map(option => <option value={option.field} key={option.field}>{option.label}</option>)}
               </select>}
               {hasFilters && (
                 <button className="text-btn clear" onClick={reset}>
@@ -674,13 +733,13 @@ function App() {
                     <option value="unassigned">待补录</option>
                   </select>
                 </Field>
-                <Field label={kind === 'archive' ? '合同生效日期起' : '开始日期'}>
+                <Field label={matter ? '开始日期' : dateLabelForPage + '起'}>
                   <DateInput
                     value={filters.date_from}
                     onChange={(e) => change('date_from', e.target.value)}
                   />
                 </Field>
-                <Field label={kind === 'archive' ? '合同生效日期止' : '结束日期'}>
+                <Field label={matter ? '结束日期' : dateLabelForPage + '止'}>
                   <DateInput
                     value={filters.date_to}
                     onChange={(e) => change('date_to', e.target.value)}
@@ -693,7 +752,7 @@ function App() {
                     placeholder="输入单位名称"
                   />
                 </Field>
-                {!matter && <Field label="销售人员">
+                {!matter && <Field label={kind === 'contract' ? '对接人' : '销售人员'}>
                   <input
                     value={filters.sales}
                     onChange={(e) => change('sales', e.target.value)}
@@ -760,6 +819,14 @@ function App() {
                     {t || '全部合同'}
                   </button>
                 ))}
+                {customContractTypes.length > 0 && (
+                  <select className="matter-sort custom-contract-filter" aria-label="按自定义合同类型筛选"
+                    value={customContractTypes.includes(filters.contract_type) ? filters.contract_type : ''}
+                    onChange={(event) => change('contract_type', event.target.value)}>
+                    <option value="">自定义类型</option>
+                    {customContractTypes.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                )}
               </div>
             )}
             <Notice>{badFilter || error || refreshIssue}</Notice>
@@ -767,33 +834,32 @@ function App() {
               <table>
                 <thead>
                   <tr>
-                    <th>主体</th>
-                    <th>对方单位名称</th>
-                    <th>项目名称</th>
-                    {matter && <th>最近沟通进展</th>}
-                    {kind === 'contract' && <th className="align-center">合同类型</th>}
-                    {!matter && <th className="align-center">{dateLabelForPage}</th>}
-                    <th className="amount">{matter ? '合同金额（万元）' : '金额（万元）'}</th>
-                    {matter ? <>
-                      <th className="amount">{collection ? '回款金额（万元）' : '累计回款（万元）'}</th>
-                      {collection ? <th>销售姓名</th> : <th className="align-center">完成进度</th>}
-                      <th className="align-center">优先级</th>
-                    </>
-                      : <><th>销售人员</th><th className="align-center">目录状态</th></>}
-                    <th className="record-actions">操作</th>
+                    {columns.map(column => <LedgerSortHeader key={column.field} column={column} sort={sort} onSort={sortColumn} />)}
+                    <th className="record-actions" scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {!loading &&
                     sliced.map((row) => (
-                      <tr key={row.id} data-record-id={row.id} className={hoverRow === String(row.id) ? 'drop-target' : ''}>
+                      <tr
+                        key={row.id}
+                        data-record-id={row.id}
+                        className={hoverRow === String(row.id) ? 'drop-target' : ''}
+                        onDoubleClick={(event) => {
+                          const { target, currentTarget } = event;
+                          if (!(target instanceof Element) || target.closest('a, button, summary')) return;
+                          const selection = window.getSelection();
+                          if (selection && !selection.isCollapsed && selection.containsNode(currentTarget, true)) return;
+                          window.location.hash = projectHref(row.kind, row.id);
+                        }}
+                      >
                         <td className="subject-cell">
                           {row.subject || <span className="subject-unassigned">待补录</span>}
                         </td>
-                        <td className="counterparty-cell">{row.company}</td>
+                        <td className="counterparty-cell">{row.company || '—'}</td>
                         <td className="project-cell">
-                          <a className="row-title" href={projectHref(row.kind, row.id)}>{row.title}</a>
-                          {row.contract_number && <span>{row.contract_number}</span>}
+                          <a className="row-title" href={projectHref(row.kind, row.id)}>{projectTitle(row)}</a>
+                          {row.contract_number && (row.title || row.contract_type) && <span>{row.contract_number}</span>}
                           {row.matched_files?.map((file) => (
                             <small className="match" key={file}>
                               <Icon name="docs" size={12} />
@@ -823,7 +889,7 @@ function App() {
                         </> : <><td className="sales-cell">{row.sales || '—'}</td><td className="align-center"><Status available={row.available} /></td></>}
                         <td className="record-actions">
                           <a className="text-btn details-link" href={projectHref(row.kind, row.id)}>查看详情</a>
-                          <button className="text-btn" onClick={() => { setDraftFiles([]); setLayer({ mode: 'form', row, returnToList: true }); }}>编辑</button>
+                          <button className="text-btn" onClick={() => { setDraftAttachments([]); setNote(''); setLayer({ mode: 'form', row, returnToList: true }); }}>编辑</button>
                           <button className="text-btn delete-link" onClick={() => setLayer({ mode: 'delete', row })}>删除</button>
                         </td>
                       </tr>
@@ -871,7 +937,7 @@ function App() {
               )
             )}
             <div className="ledger-footer">
-              <span>{loading ? '读取中…' : '共 ' + visible.length + ' 条记录'}{visible.length > 0 && ' · 可将文件拖至项目行'}</span>
+              <span>{loading ? '读取中…' : '共 ' + visible.length + ' 条记录'}{visible.length > 0 && ' · 可将文件或文件夹拖至项目行'}</span>
               {pageCount > 1 ? (
                 <div className="pagination">
                   <button disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
@@ -885,8 +951,7 @@ function App() {
                   </button>
                 </div>
               ) : (
-                <span>{matter && matterSort[kind] === 'priority' ? '优先级从高到低'
-                  : matter && matterSort[kind] === 'progress' ? '完成进度从低到高' : '按' + dateLabelForPage + '倒序'}</span>
+                <span>{sortSummary}</span>
               )}
             </div>
           </section>
@@ -902,13 +967,13 @@ function App() {
           </div>
         </main>}
       </div>
-      {note && (
+      {(note || readingDrop) && layer?.mode !== 'form' && layer?.mode !== 'destination' && (
         <div className="toast" role="status">
-          <Icon name="checkRing" size={17} />
-          {note}
-          <button onClick={() => setNote('')} aria-label="关闭提示">
+          <Icon name={readingDrop ? 'folder' : 'checkRing'} size={17} />
+          {readingDrop ? '正在读取拖入内容…' : note}
+          {!readingDrop && <button onClick={() => setNote('')} aria-label="关闭提示">
             <Icon name="close" size={14} />
-          </button>
+          </button>}
         </div>
       )}
       {layer?.mode === 'settings' && settings && (
@@ -916,37 +981,58 @@ function App() {
           initial={settings}
           firstTab={layer.firstTab}
           updated={setSettings}
-          onClose={() => setLayer(layer.thenCreate && settings.workspace ? { mode: 'form' } : null)}
+          onClose={() => setLayer(settings.workspace ? layer.nextForm ?? null : null)}
         />
       )}
       {layer?.mode === 'form' && settings && (
         <ProjectForm
-          kind={layer.row?.kind ?? kind}
+          kind={layer.managedRecord?.kind ?? (layer.archiveFrom ? 'archive' : layer.row?.kind ?? kind)}
           token={settings.token}
           entry={layer.row}
+          archiveFrom={layer.archiveFrom}
+          managedRecord={layer.managedRecord}
+          contractTypes={contractTypes}
           subjects={subjects}
           manageSubjects={() => setLayer({ ...layer, managingSubjects: true })}
+          readingAttachments={readingDrop}
+          onSaving={(saving) => { savingEntry.current = saving; }}
           attachments={<div className="draft-drop">
-            <label>拖入文件，或<span>选择文件</span><input type="file" multiple onChange={e => {
-              const files = Array.from(e.currentTarget.files ?? []); setDraftFiles(items => [...items, ...files]); e.currentTarget.value = '';
+            <label>拖入文件或文件夹，或<span>选择文件</span><input type="file" multiple onChange={e => {
+              const files = selectedFiles(e.currentTarget.files ?? []);
+              setDraftAttachments(items => [...items, ...files]);
+              e.currentTarget.value = '';
             }} /></label>
-            {draftFiles.length > 0 && <ul>{draftFiles.map((file, i) => <li key={i}>{file.name}
-              <button type="button" className="text-btn" onClick={() => setDraftFiles(items => items.filter((_, index) => index !== i))}>移除</button></li>)}</ul>}
-            {draftFiles.length > 0 && <small>保存登记后存入项目文件夹。</small>}
+            {draftAttachments.length > 0 && <ul>{draftAttachments.map((item, i) => <li key={i}>
+              <span>{item.name}{item.kind === 'folder' && '（文件夹）'}</span>
+              <button type="button" className="text-btn" onClick={() => setDraftAttachments(items => items.filter((_, index) => index !== i))}>移除</button></li>)}</ul>}
+            {draftAttachments.length > 0 && <small>保存登记后存入项目文件夹。</small>}
+            {readingDrop && <small role="status">正在读取拖入内容…</small>}
+            <Notice>{note}</Notice>
           </div>}
           onClose={() => {
-            setDraftFiles([]);
+            setDraftAttachments([]);
+            setNote('');
             setLayer(null);
           }}
           onSave={(entry) => {
             setTick((x) => x + 1);
             setFileRevision(x => x + 1);
-            setNote(layer.row ? '登记信息已更新。' : '记录已创建。');
-            const files = draftFiles;
-            const destination = layer.returnToList ? undefined : projectHref(entry.kind, entry.id);
-            setDraftFiles([]);
-            if (files.length) {
-              void importInto(entry.id, files, destination);
+            const savedType = entry.contract_type;
+            if (entry.kind === 'contract' && savedType) {
+              setSettings(current => {
+                const choices = current?.contract_types ?? types;
+                return current && !choices.includes(savedType)
+                  ? { ...current, contract_types: [...choices, savedType] }
+                  : current;
+              });
+            }
+            setNote(layer.archiveFrom ? '档案已创建并关联。' : layer.managedRecord ? '已添加里程碑。'
+              : layer.row ? '登记信息已更新。' : '记录已创建。');
+            const stayOnPage = layer.returnToList || layer.archiveFrom || layer.managedRecord;
+            const destination = stayOnPage ? undefined : projectHref(entry.kind, entry.id);
+            setDraftAttachments([]);
+            if (draftAttachments.length) {
+              void importInto(entry.id, draftAttachments, destination);
             } else {
               setLayer(null);
               if (destination) window.location.hash = destination;
@@ -964,8 +1050,9 @@ function App() {
       )}
       {layer?.mode === 'delete' && settings && <DeleteRecord row={layer.row} token={settings.token}
         cancel={() => setLayer(null)} done={() => { setLayer(null); setTick(x => x + 1); setNote('已删除台账记录，本地文件已保留。'); }} />}
-      {layer?.mode === 'destination' && <ChooseDestination rows={all.filter(row => row.kind === kind)} files={layer.files}
-        cancel={() => setLayer(null)} select={row => void importInto(row.id, layer.files)} />}
+      {layer?.mode === 'destination' && <ChooseDestination rows={all.filter(row => row.kind === kind)}
+        attachments={layer.attachments} reading={readingDrop} error={note}
+        cancel={() => { setNote(''); setLayer(null); }} select={row => void importInto(row.id, layer.attachments)} />}
       {layer?.mode === 'import' && <Modal title="存入项目文件夹" locked={!!progress}
         onClose={() => finishImport(layer)}>
         <div className="modal-body import-result" role="status">{progress || importResult}</div>

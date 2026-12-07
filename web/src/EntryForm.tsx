@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { ProjectRecordTarget } from './managed-projects';
 import './entry-form.css';
 import {
   api,
@@ -10,19 +11,27 @@ import {
   Modal,
   msg,
   nouns,
+  registrationDateLabel,
   types,
   type Entry,
   type EntryData,
   type Kind,
 } from './shared';
 
+const ContractTypeAutocomplete = lazy(() => import('./ContractTypeAutocomplete'));
+
 interface Props {
   kind: Kind;
   entry?: Entry;
+  archiveFrom?: Entry;
+  managedRecord?: ProjectRecordTarget;
+  contractTypes?: string[];
   token: string;
   subjects: string[];
   manageSubjects: () => void;
   attachments?: ReactNode;
+  readingAttachments?: boolean;
+  onSaving?: (saving: boolean) => void;
   onClose: () => void;
   onSave: (entry: Entry) => void;
 }
@@ -84,26 +93,33 @@ export function SubjectField({
 export default function EntryForm({
   kind,
   entry,
+  archiveFrom,
+  managedRecord,
+  contractTypes = types,
   token,
   subjects,
   manageSubjects,
   attachments,
+  readingAttachments,
+  onSaving,
   onClose,
   onSave,
 }: Props) {
   const contract = kind === 'contract';
+  const source = entry ?? archiveFrom;
+  const initial = source ?? managedRecord?.project;
   const legacySubject = Boolean(entry && !entry.subject?.trim());
   const legacyNumber = Boolean(entry && !entry.contract_number?.trim());
   const [data, setData] = useState<EntryData>(() => ({
     kind,
-    subject: entry?.subject ?? '',
+    subject: initial?.subject ?? '',
     date: entry?.date ?? localDate(),
-    company: entry?.company ?? '',
-    title: entry?.title ?? '',
+    company: initial?.company ?? '',
+    title: initial?.title ?? '',
     contract_type: entry?.contract_type ?? (contract ? '' : null),
-    contract_number: entry?.contract_number ?? '',
+    contract_number: source?.contract_number ?? '',
     sales: entry?.sales ?? '',
-    amount: entry?.amount ?? null,
+    amount: source?.amount ?? null,
   }));
   const [preview, setPreview] = useState<Preview | null>(null);
   const [failure, setFailure] = useState<(PreviewRequest & { message: string }) | null>(null);
@@ -115,10 +131,9 @@ export default function EntryForm({
   const ready = !!(
     (data.subject ? subjects.includes(data.subject) : legacySubject) &&
     data.date &&
-    (legacyNumber || data.contract_number.trim()) &&
-    data.company.trim() &&
-    data.title.trim() &&
-    (!contract || (data.contract_type && data.sales.trim() && data.amount !== null))
+    (contract
+      ? data.contract_type?.trim()
+      : (legacyNumber || data.contract_number.trim()) && data.company.trim() && data.title.trim())
   );
   const current = (request: PreviewRequest | null) =>
     request?.input === data && request.suffix === collision;
@@ -159,14 +174,21 @@ export default function EntryForm({
   };
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (lock.current || !canSave) return;
+    if (lock.current || readingAttachments || !canSave) return;
     lock.current = true;
+    onSaving?.(true);
     setBusy(true);
     setError('');
     try {
       const result = await api<Entry>(entry ? '/records/' + entry.id : '/records', {
         method: entry ? 'PUT' : 'POST',
-        data: { ...data, ...(entry ? {} : { request_id: requestId.current, allow_suffix: collision }) },
+        data: entry ? data : {
+          ...data,
+          request_id: requestId.current,
+          allow_suffix: collision,
+          ...(archiveFrom ? { source_contract_id: Number(archiveFrom.id) } : {}),
+          ...(managedRecord ? { project_id: managedRecord.project.id } : {}),
+        },
         token,
       });
       onSave(result);
@@ -184,6 +206,7 @@ export default function EntryForm({
       }
     } finally {
       lock.current = false;
+      onSaving?.(false);
       setBusy(false);
     }
   }
@@ -206,7 +229,7 @@ export default function EntryForm({
               onChange={(subject) => set('subject', subject)}
               manageSubjects={manageSubjects}
             />
-            <Field label={contract ? '业务日期' : '合同生效日期'}>
+            <Field label={registrationDateLabel(kind)}>
               <DateInput
                 required
                 value={data.date}
@@ -215,54 +238,49 @@ export default function EntryForm({
             </Field>
             {contract && (
               <Field label="合同类型">
-                <select
-                  required
-                  value={data.contract_type ?? ''}
-                  onChange={(e) => set('contract_type', e.target.value)}
-                >
-                  <option value="">请选择合同类型</option>
-                  {types.map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
+                <Suspense fallback={
+                  <input required maxLength={80} value={data.contract_type ?? ''}
+                    placeholder="选择或输入合同类型" onChange={(event) => set('contract_type', event.target.value)} />
+                }>
+                  <ContractTypeAutocomplete value={data.contract_type ?? ''} choices={contractTypes}
+                    disabled={busy} onChange={(value) => set('contract_type', value)} />
+                </Suspense>
               </Field>
             )}
-            <Field full={contract} label="合同编号">
+            <Field full={contract} label="合同编号" optional={contract}>
               <input
-                required={!legacyNumber}
+                required={!contract && !legacyNumber}
                 value={data.contract_number}
                 onChange={(e) => set('contract_number', e.target.value)}
-                placeholder={legacyNumber ? '历史记录，可补录合同编号' : '填写合同编号'}
+                placeholder={!contract && legacyNumber ? '历史记录，可补录合同编号' : '填写合同编号'}
               />
             </Field>
-            <Field full label={contract ? '客户／对方客户名称' : '客户名称'}>
+            <Field full label={contract ? '客户／对方客户名称' : '客户名称'} optional={contract}>
               <input
-                required
+                required={!contract}
                 value={data.company}
                 onChange={(e) => set('company', e.target.value)}
                 placeholder="填写单位全称"
               />
             </Field>
-            <Field full label="项目名称">
+            <Field full label="项目名称" optional={contract}>
               <input
-                required
+                required={!contract}
                 value={data.title}
                 onChange={(e) => set('title', e.target.value)}
                 placeholder="填写用于登记的项目名称"
               />
             </Field>
-            <Field label="合同金额（万元）" optional={!contract}>
+            <Field label="合同金额（万元）" optional>
               <input
-                required={contract}
                 inputMode="decimal"
                 value={data.amount ?? ''}
                 onChange={(e) => set('amount', e.target.value || null)}
                 placeholder="如 12.8"
               />
             </Field>
-            <Field label="销售人员姓名" optional={!contract}>
+            <Field label={contract ? '对接人' : '销售人员姓名'} optional>
               <input
-                required={contract}
                 value={data.sales}
                 onChange={(e) => set('sales', e.target.value)}
                 placeholder="填写姓名"
@@ -307,7 +325,7 @@ export default function EntryForm({
           <button className="btn" type="button" onClick={onClose} disabled={busy}>
             取消
           </button>
-          <button className="btn primary" disabled={busy || !canSave} type="submit">
+          <button className="btn primary" disabled={busy || readingAttachments || !canSave} type="submit">
             <Icon name="check" size={16} />
             {busy ? '保存中…' : collision ? '加序号并创建' : entry ? '保存修改' : '保存并建档'}
           </button>

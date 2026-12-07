@@ -100,6 +100,16 @@ class FrontendPreparationTests(unittest.TestCase):
         frontend.prepare_frontend(self.root)
         self.assertEqual(self.commands, ["run", "ci", "run"])
 
+    def test_reuses_matching_dependencies_installed_before_lock_change_is_seen(self):
+        self.dependencies()
+        self.patch("_native_deps_work", return_value=True)
+        frontend.prepare_frontend(self.root)
+        self.packages["node_modules/pkg"]["version"] = "2.0.0"
+        self.lock.write_text(json.dumps({"packages": self.packages}), encoding="utf-8")
+        self.dependencies()
+        frontend.prepare_frontend(self.root)
+        assert self.commands == ["run", "run"], self.commands
+
     def test_failed_build_keeps_existing_dist_and_retry_recovers_interrupted_swap(self):
         frontend.prepare_frontend(self.root)
         self.source.write_text("changed", encoding="utf-8")

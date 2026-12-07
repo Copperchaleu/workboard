@@ -132,26 +132,75 @@ p {
   color: #d4e5da;
   margin: 0 12px 12px;
 }
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  margin-bottom: 5px;
+}
 .nav-link {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 13px;
   position: relative;
   height: 45px;
-  padding: 0 16px;
+  padding: 0 16px 0 3px;
   color: #eef7f0;
   font-size: 15px;
   font-weight: 500;
   border-radius: 6px;
-  margin-bottom: 5px;
 }
-.nav-link:hover,
+.nav-item:hover,
 .settings-link:hover:enabled {
   background: #234f41;
 }
-.nav-link.active {
+.nav-item.active {
   background: #28604e;
+}
+.nav-link.active {
   color: #fff;
+}
+.nav-item[data-dragging] {
+  box-shadow: inset 0 0 0 1px #a6c4b4;
+}
+.nav-item[data-drop-edge]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: #f4dd9c;
+  pointer-events: none;
+}
+.nav-item[data-drop-edge='before']::after { top: -3px; }
+.nav-item[data-drop-edge='after']::after { bottom: -3px; }
+.nav-sort-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 34px;
+  margin-inline: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4e5da;
+  cursor: grab;
+  touch-action: none;
+}
+.nav-sort-handle:hover:not([aria-disabled='true']) { background: #173b31; }
+.nav-sort-handle:active:not([aria-disabled='true']) { cursor: grabbing; }
+.nav-sort-handle[aria-disabled='true'] { cursor: default; }
+.nav-save-error {
+  padding: 5px 11px;
+  color: #ffe0d2;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .nav-link.active svg {
   color: #e2cf9f;
@@ -473,10 +522,15 @@ textarea::placeholder {
 }
 .type-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 20px;
   padding: 0 23px;
   border-bottom: 1px solid var(--line);
+}
+.type-tabs .custom-contract-filter {
+  margin-block-end: 9px;
+  max-inline-size: min(220px, 100%);
 }
 .type-tabs button {
   position: relative;
@@ -562,6 +616,29 @@ th {
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
+.ledger-sort-button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
+  line-height: inherit;
+}
+.ledger-sort-button:hover { color: var(--green); }
+.ledger-sort-button:focus-visible { outline-offset: 2px; }
+.ledger-sort-indicator,
+th.align-center .ledger-sort-button::before {
+  flex: 0 0 11px;
+  text-align: center;
+}
+.ledger-sort-indicator { color: var(--muted); }
+th[aria-sort] .ledger-sort-indicator { color: var(--green); }
+th.align-center .ledger-sort-button { justify-content: center; }
+th.align-center .ledger-sort-button::before { content: ''; }
+th.amount .ledger-sort-button { flex-direction: row-reverse; }
 td {
   border-bottom: 1px solid var(--list-divider);
   color: var(--ink);
@@ -1328,7 +1405,8 @@ button:disabled {
     font-size: 18px;
   }
   .nav-link {
-    padding: 0 12px;
+    gap: 9px;
+    padding: 0 9px 0 2px;
   }
   .metric {
     min-height: 78px;

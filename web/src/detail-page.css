@@ -148,6 +148,22 @@
   font-size: 13px;
   font-weight: 500;
 }
+.project-archives .project-panel-heading,
+.project-archives-actions {
+  flex-wrap: wrap;
+}
+.project-archives-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-archives .files,
+.project-archives > .hint {
+  margin-top: 12px;
+}
+.project-archives .archive-unlink {
+  flex: none;
+}
 .project-panel .matter-section-heading {
   margin: 0 0 15px;
 }

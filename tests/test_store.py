@@ -51,10 +51,11 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.store.set_workspace(str(self.base / "elsewhere"))
 
-    def test_number_is_required_preserved_and_searchable_on_both_pages(self):
+    def test_contract_number_is_optional_for_review_and_required_for_archive(self):
         for payload in (self.contract, self.archive):
             with self.subTest(kind=payload["kind"]):
-                for invalid in ("", "   ", 42, None):
+                invalid_numbers = ("", "   ", 42, None) if payload["kind"] == "archive" else (42,)
+                for invalid in invalid_numbers:
                     with self.assertRaisesRegex(StoreError, "合同编号"):
                         self.store.create({**payload, "contract_number": invalid}, "invalid")
                 number = " 001-A/b:01 "
@@ -62,8 +63,11 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(record["contract_number"], number)
                 self.assertTrue(record["folder_name"].startswith("001-A_b_01-"))
                 self.assertEqual(self.store.list(payload["kind"], {"q": "001-a/B"})[0]["id"], record["id"])
-                with self.assertRaisesRegex(StoreError, "合同编号"):
-                    self.store.update(record["id"], {"contract_number": ""})
+                if payload["kind"] == "archive":
+                    with self.assertRaisesRegex(StoreError, "合同编号"):
+                        self.store.update(record["id"], {"contract_number": ""})
+                else:
+                    self.assertEqual(self.store.update(record["id"], {"contract_number": ""})["contract_number"], "")
         self.assertTrue(self.store.preview({**self.archive, "contract_number": "CON.txt"})["folder_name"].startswith("_CON.txt-"))
 
     def test_delete_forgets_record_preserves_originals_and_never_reuses_id(self):
@@ -94,6 +98,24 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(StoreError) as missing:
                 stale()
             self.assertEqual(missing.exception.status, 404)
+
+    def test_linked_archive_recovers_when_its_folder_was_moved_before_database_commit(self):
+        contract = self.store.create(self.contract, "review")
+        rename = module._rename
+
+        def interrupted(source, target):
+            rename(source, target)
+            raise RuntimeError("interrupted after directory rename")
+
+        with patch.object(module, "_rename", side_effect=interrupted), self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.store.create(self.archive, "linked", source_contract_id=contract["id"])
+        reopened = Store(self.store.db_path)
+        archive = reopened.create(self.archive, "linked", source_contract_id=contract["id"])
+        self.assertEqual([item["id"] for item in reopened.linked_archives(contract["id"])], [archive["id"]])
+        self.assertEqual([item["id"] for item in reopened.list("archive", {})], [archive["id"]])
+        reopened.delete(contract["id"])
+        self.assertEqual(reopened.get(archive["id"])["kind"], "archive")
+        self.assertTrue(Path(archive["path"]).is_dir())
 
     def _legacy_db(self):
         path = self.base / "previous.sqlite3"

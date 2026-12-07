@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 import start
 
@@ -111,7 +112,7 @@ class InstanceLockTests(unittest.TestCase):
                   mock.patch.dict(sys.modules, dependencies), mock.patch("socket.socket"),
                   contextlib.redirect_stdout(io.StringIO())):
                 self.assertEqual(start.main(), 0)
-            prepare_web.assert_called_once_with()
+            prepare_web.assert_called_once_with(mock.ANY)
             server.run.assert_called_once()
             self.assertFalse((state_dir / ".workboard-restart" / "owner.json").exists())
             self.assertEqual(self.probe(state_dir).returncode, 0)
@@ -133,3 +134,31 @@ class InstanceLockTests(unittest.TestCase):
             self.assertEqual(database.read_bytes(), b"existing state")
             socket.assert_not_called()
             self.assertEqual(self.probe(state_dir).returncode, 0)
+
+    def test_running_service_keeps_serving_its_own_build_after_dist_is_replaced(self):
+        from workboard.app import create_app
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as old_service:
+            root = Path(tmp)
+            dist = root / "web" / "dist"
+            dist.mkdir(parents=True)
+            (dist / "index.html").write_text("first interface", encoding="utf-8")
+            with (mock.patch.object(start, "PROJECT", root),
+                  mock.patch("workboard.frontend.prepare_frontend")):
+                assets = start.prepare_web(old_service)
+                app = create_app(root / "old-state", schedule=False, assets=assets)
+                with TestClient(app, base_url="http://127.0.0.1") as client:
+                    (dist / "index.html").write_text("second interface", encoding="utf-8")
+                    response = client.get("/")
+                    self.assertEqual(response.text, "first interface")
+                    self.assertEqual(response.headers["Cache-Control"], "no-cache")
+                    self.assertEqual(client.get("/api/settings").json()["project_api_version"], 1)
+                    with contextlib.ExitStack() as new_service:
+                        updated = start.prepare_web(new_service)
+                        state = root / "new-state"
+                        with TestClient(create_app(state, schedule=False, assets=updated),
+                                        base_url="http://127.0.0.1") as new_client:
+                            self.assertEqual(new_client.get("/").text, "second interface")
+                    self.assertFalse(updated.exists())
+            self.assertTrue(assets.exists())
+        self.assertFalse(assets.exists())

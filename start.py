@@ -4,9 +4,11 @@ import argparse
 import contextlib
 import errno
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -89,11 +91,15 @@ def select_runtime(testing=False):
     return None
 
 
-def prepare_web():
+def prepare_web(resources):
     from workboard.frontend import prepare_frontend
 
-    with lock_state(PROJECT / ".workboard-runtime" / "frontend-lock"):
+    runtime = PROJECT / ".workboard-runtime"
+    with lock_state(runtime / "frontend-lock"):
         prepare_frontend(PROJECT)
+        snapshot = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="interface-", dir=runtime))) / "dist"
+        # Serve the build that ships with this process even if another build replaces web/dist.
+        return shutil.copytree(PROJECT / "web" / "dist", snapshot)
 
 
 def default_state():
@@ -141,7 +147,7 @@ def acquire_service_lock(resources, state_dir):
 
 def prepare_service(resources, state_dir, port):
     try:
-        prepare_web()
+        assets = prepare_web(resources)
     except (RuntimeError, OSError, StateLockError) as exc:
         raise RuntimeError(f"无法准备前端环境：{exc}") from exc
 
@@ -159,7 +165,7 @@ def prepare_service(resources, state_dir, port):
     from workboard.app import create_app
     from workboard.instance_control import advertise_instance
 
-    app = create_app(state_dir)
+    app = create_app(state_dir, assets=assets)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, proxy_headers=False)
     server = uvicorn.Server(config)
     resources.enter_context(advertise_instance(state_dir, port, app, server))

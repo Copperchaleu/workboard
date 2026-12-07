@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, Icon, localDate, Modal, msg, Notice, nouns, type Kind } from './shared';
-import TodoEditor, { ledgerKinds, projectIdentity, type Todo } from './TodoEditor';
+import { api, Icon, ledgerKinds, localDate, Modal, msg, Notice, nouns, projectTitle, type Kind } from './shared';
+import TodoEditor, { projectIdentity, type Todo } from './TodoEditor';
 import { projectLabel, type TodoProject } from './TodoProjectPicker';
 import QuickNotes from './QuickNotes';
 import './todo-page.css';
@@ -44,7 +44,7 @@ function ProjectLink({ project, open, showFullName = false }: {
   open: (p: TodoProject) => void;
   showFullName?: boolean;
 }) {
-  const label = showFullName ? projectLabel(project) : project.title;
+  const label = showFullName ? projectLabel(project) : projectTitle(project);
   return (
     <div className="todo-project-link">
       <button type="button" className="text-btn" onClick={() => open(project)}>
@@ -409,17 +409,6 @@ function TodoList({ token, subjects, projectId, onOpenProject, revision, onReady
             )}
           </div>
         ) : <h2 id="todo-items-title">待办事项</h2>}
-        <button
-          className="btn primary main-create"
-          disabled={scoped && !scope}
-          onClick={() => {
-            setDialog({ mode: 'new' });
-            setActionError('');
-          }}
-        >
-          <Icon name="plus" size={17} />
-          新增待办
-        </button>
       </header>
       {scopeError && (
         <Notice>
@@ -457,8 +446,22 @@ function TodoList({ token, subjects, projectId, onOpenProject, revision, onReady
       </div>
       <section className="ledger todo-ledger" aria-label="待办列表">
         <div className="ledger-title">
-          <h2>待办列表</h2>
-          <span className="todo-count">{loading ? '读取中…' : matching.length + ' 项'}</span>
+          <div className="todo-list-heading">
+            <h2>待办列表</h2>
+            <span className="todo-count">{loading ? '读取中…' : matching.length + ' 项'}</span>
+          </div>
+          <button
+            type="button"
+            className="btn primary small"
+            disabled={scoped && !scope}
+            onClick={() => {
+              setDialog({ mode: 'new' });
+              setActionError('');
+            }}
+          >
+            <Icon name="plus" size={15} />
+            新增待办
+          </button>
         </div>
         <div className="toolbar todo-toolbar">
           <div className="searchbox">

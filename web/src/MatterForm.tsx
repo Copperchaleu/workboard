@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import ContactDial from './ContactDial';
+import { isPhoneContactField } from './contact-phone';
+import type { ProjectRecordTarget } from './managed-projects';
 import {
   api,
   ApiError,
@@ -19,10 +22,13 @@ import './matter.css';
 interface Props {
   kind: 'collection' | 'litigation';
   entry?: Entry;
+  managedRecord?: ProjectRecordTarget;
   token: string;
   subjects: string[];
   manageSubjects: () => void;
   attachments?: ReactNode;
+  readingAttachments?: boolean;
+  onSaving?: (saving: boolean) => void;
   onClose: () => void;
   onSave: (entry: Entry) => void;
 }
@@ -69,21 +75,25 @@ export function matterRegistrationGroups(kind: Kind, placement: 'form' | 'detail
 export default function MatterForm({
   kind,
   entry,
+  managedRecord,
   token,
   subjects,
   manageSubjects,
   attachments,
+  readingAttachments,
+  onSaving,
   onClose,
   onSave,
 }: Props) {
   const legacySubject = Boolean(entry && !entry.subject?.trim());
   const legacyNumber = Boolean(entry && !entry.contract_number?.trim());
+  const project = managedRecord?.project;
   const [data, setData] = useState({
     kind,
-    subject: entry?.subject ?? '',
-    contract_number: entry?.contract_number ?? '',
-    company: entry?.company ?? '',
-    title: entry?.title ?? '',
+    subject: entry?.subject ?? project?.subject ?? '',
+    contract_number: entry?.contract_number ?? project?.project_number ?? '',
+    company: entry?.company ?? project?.company ?? '',
+    title: entry?.title ?? project?.title ?? '',
     date: entry?.date ?? localDate(),
     amount: entry?.amount ?? '',
     progress: entry?.progress ?? '0',
@@ -154,8 +164,9 @@ export default function MatterForm({
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (locked.current || !canSave) return;
+    if (locked.current || readingAttachments || !canSave) return;
     locked.current = true;
+    onSaving?.(true);
     setBusy(true);
     setError('');
     try {
@@ -166,6 +177,7 @@ export default function MatterForm({
           ...payload,
           ...registrationEdits,
           ...(entry ? {} : { request_id: requestId.current, allow_suffix: suffix }),
+          ...(managedRecord && !entry ? { project_id: managedRecord.project.id } : {}),
         },
       });
       onSave(saved);
@@ -180,6 +192,7 @@ export default function MatterForm({
       setError(msg(err));
     } finally {
       locked.current = false;
+      onSaving?.(false);
       setBusy(false);
     }
   }
@@ -258,14 +271,21 @@ export default function MatterForm({
               <div className="field-grid">
                 {group.fields.map(([field, label]) => {
                   const Control = field === 'hearing_date' ? DateInput : 'input';
-                  return (
+                  const value = registrationEdits[field] ?? entry?.[field] ?? '';
+                  const input = (
                     <Field key={field} label={label} optional>
                       <Control
-                        value={registrationEdits[field] ?? entry?.[field] ?? ''}
+                        value={value}
                         onChange={(e) => changeRegistration(field, e.target.value)}
                       />
                     </Field>
                   );
+                  return isPhoneContactField(field) ? (
+                    <div className="contact-dial-field" key={field}>
+                      {input}
+                      <ContactDial label={label} value={value} />
+                    </div>
+                  ) : input;
                 })}
               </div>
             </fieldset>
@@ -306,7 +326,7 @@ export default function MatterForm({
           <button className="btn" type="button" onClick={onClose} disabled={busy}>
             取消
           </button>
-          <button className="btn primary" disabled={busy || !canSave} type="submit">
+          <button className="btn primary" disabled={busy || readingAttachments || !canSave} type="submit">
             <Icon name="check" size={16} />
             {busy ? '保存中…' : entry ? '保存修改' : suffix ? '加序号并创建' : '保存并建档'}
           </button>

@@ -102,6 +102,15 @@ class MatterTests(unittest.TestCase):
             self.store.add_event(rid, {**visit, "payment":"0.0000001"}, "invalid")
         self.assertEqual(self.store.get(rid)["recovered_amount"], "0.3")
 
+    def test_matter_search_finds_either_legacy_liaison_name(self):
+        record = self.new(sales="姜甲", sales_name="孙乙")
+        self.new(key="other", contract_number="002", sales="陈丙")
+        for field in ("q", "sales"):
+            for name in ("姜甲", "孙乙"):
+                with self.subTest(field=field, name=name):
+                    self.assertEqual([row["id"] for row in self.store.list("collection", {field: name})],
+                                     [record["id"]])
+
     def test_totals_above_sqlite_integer_limit(self):
         rid = self.new()["id"]
         event = {"event_date":"2026-12-03", "payment":"9223372036854.775807"}

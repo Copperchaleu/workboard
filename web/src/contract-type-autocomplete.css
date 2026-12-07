@@ -1,0 +1,33 @@
+.contract-type-control {
+  min-inline-size: 0;
+}
+
+.contract-type-control .el-autocomplete {
+  display: block;
+  inline-size: 100%;
+}
+
+.contract-type-control .el-input {
+  --el-input-text-color: var(--ink);
+  --el-input-border-color: var(--control-border);
+  --el-input-hover-border-color: var(--focus);
+  --el-input-focus-border-color: var(--focus);
+  --el-input-border-radius: 5px;
+}
+
+.contract-type-control .el-input__wrapper {
+  min-block-size: 38px;
+  padding: 0 9px;
+}
+
+.contract-type-control .el-input .el-input__inner {
+  block-size: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.contract-type-suggestions {
+  --el-text-color-regular: var(--ink);
+  --el-fill-color-light: var(--list-hover);
+}

@@ -25,8 +25,14 @@
 /web/*
 !/web/index.html
 !/web/tsconfig.json
+!/web/vite.config.ts
 !/web/src/
 /web/src/*
+!/web/src/workbench/
+/web/src/workbench/*
+!/web/src/workbench/*.ts
+!/web/src/workbench/*.vue
+!/web/src/workbench/*.css
 !/web/src/*.ts
 !/web/src/*.tsx
 !/web/src/*.css

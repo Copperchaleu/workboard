@@ -1,0 +1,45 @@
+.contact-dial-value,
+.contact-dial-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.contact-dial-value > span {
+  min-width: 0;
+}
+.contact-dial-field {
+  align-items: flex-end;
+}
+.contact-dial-field .field {
+  flex: 1;
+}
+.contact-dial-button {
+  flex: none;
+}
+.contact-dial-field .contact-dial-button {
+  min-block-size: 38px;
+}
+.modal.contact-dial-dialog {
+  width: min(340px, calc(100% - 28px));
+}
+.contact-dial-content {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.contact-dial-content .field {
+  text-align: start;
+  width: min(100%, 210px);
+}
+.contact-dial-code {
+  display: block;
+  width: min(100%, 210px);
+  height: auto;
+}
+.contact-dial-content p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}

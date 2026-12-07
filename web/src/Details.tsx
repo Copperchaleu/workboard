@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import ContactDial from './ContactDial';
+import { isPhoneContactField } from './contact-phone';
+import ContractArchives from './ContractArchives';
+import { managedProjectHref } from './managed-projects';
 import MatterTimeline from './MatterTimeline';
 import { matterRegistrationGroups } from './MatterForm';
 import ProjectQuickNotes from './ProjectQuickNotes';
@@ -12,6 +16,8 @@ import {
   isMatter,
   msg,
   Notice,
+  projectTitle,
+  registrationDateLabel,
   Status,
   type Entry,
   type ID,
@@ -24,10 +30,13 @@ interface DetailProps {
   kind: Kind;
   fileRevision: number;
   token: string;
+  subjects: string[];
   onClose: () => void;
   showTodos: (id: ID) => void;
   edit: (row: Entry) => void;
+  createArchive: (row: Entry) => void;
   changed: () => void;
+  readingAttachments: boolean;
   addFiles: (files: File[]) => void;
 }
 
@@ -43,12 +52,12 @@ function Registration({ row }: { row: Entry }) {
         ...(row.kind === 'litigation' ? [['开庭或仲裁日期', row.hearing_date]] : []),
       ]
     : [
-        ['合同编号', row.contract_number || '待补录'],
-        [row.kind === 'archive' ? '合同生效日期' : '业务日期', row.date],
+        ['合同编号', row.contract_number || (row.kind === 'archive' ? '待补录' : '')],
+        [registrationDateLabel(row.kind), row.date],
         ...(row.kind === 'contract' ? [['合同类型', row.contract_type]] : []),
         [row.kind === 'contract' ? '客户／对方客户名称' : '客户名称', row.company],
         ['合同金额（万元）', row.amount],
-        ['销售人员', row.sales],
+        [row.kind === 'contract' ? '对接人' : '销售人员', row.sales],
       ];
   return (
     <dl className="project-info-fields">
@@ -67,6 +76,14 @@ function Registration({ row }: { row: Entry }) {
           </dd>
         </div>
       ))}
+      {row.managed_project && (
+        <div>
+          <dt>所属项目</dt>
+          <dd>
+            <a className="row-title" href={managedProjectHref(row.managed_project.id)}>{row.managed_project.title}</a>
+          </dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -76,11 +93,12 @@ interface FileProps {
   token: string;
   reading: boolean;
   busy: boolean;
+  readingAttachments: boolean;
   refresh: () => void;
   addFiles: DetailProps['addFiles'];
   lock: (busy: boolean) => void;
 }
-function RecordFiles({ row, token, reading, busy, refresh, addFiles, lock }: FileProps) {
+function RecordFiles({ row, token, reading, busy, readingAttachments, refresh, addFiles, lock }: FileProps) {
   const [movePath, setMovePath] = useState<string | null>(null);
   const [error, setError] = useState('');
   const locked = useRef(false);
@@ -197,12 +215,12 @@ function RecordFiles({ row, token, reading, busy, refresh, addFiles, lock }: Fil
       {row.available && (
         <div className="draft-drop detail-drop">
           <label>
-            将文件拖到此项目，或
+            将文件或文件夹拖到此项目，或
             <span>选择文件</span>
             <input
               type="file"
               multiple
-              disabled={busy}
+              disabled={busy || readingAttachments}
               aria-label="选择文件"
               onChange={(e) => {
                 const selected = Array.from(e.currentTarget.files ?? []);
@@ -255,10 +273,13 @@ export default function Details({
   kind,
   fileRevision,
   token,
+  subjects,
   onClose,
   showTodos,
   edit,
+  createArchive,
   changed,
+  readingAttachments,
   addFiles,
 }: DetailProps) {
   const [loaded, setRow] = useState<Entry | null>(null);
@@ -321,6 +342,7 @@ export default function Details({
       token={token}
       reading={reading}
       busy={busy}
+      readingAttachments={readingAttachments}
       lock={setBusy}
       refresh={refresh}
       addFiles={addFiles}
@@ -348,7 +370,7 @@ export default function Details({
       {row ? (
         <>
           <header className="project-header">
-            <h1>{row.title}</h1>
+            <h1>{projectTitle(row)}</h1>
             {editButton}
           </header>
           <div className="project-sections">
@@ -368,7 +390,14 @@ export default function Details({
                         {group.fields.map(([field, label]) => (
                           <div key={field}>
                             <dt>{label}</dt>
-                            <dd>{row[field] || '—'}</dd>
+                            <dd>
+                              {isPhoneContactField(field) ? (
+                                <div className="contact-dial-value">
+                                  <span>{row[field] || '—'}</span>
+                                  <ContactDial label={label} value={row[field] ?? ''} />
+                                </div>
+                              ) : (row[field] || '—')}
+                            </dd>
                           </div>
                         ))}
                       </dl>
@@ -377,6 +406,8 @@ export default function Details({
                 </div>
               )}
             </section>
+            {row.kind === 'contract' && <ContractArchives id={row.id} token={token} subjects={subjects}
+              revision={fileRevision} create={() => createArchive(row)} />}
             <div className="project-activity">
               <ProjectTodos key={row.id} id={row.id} kind={row.kind} revision={todoRevision}>
                 {todosButton}

@@ -12,15 +12,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import desktop
+from .accounts import work_accounts_router
 from .backup import BackupError, BackupManager
-from .imports import import_file
+from .contract_versions import contract_versions_router
+from .finance import finance_router
+from .imports import import_file, import_folder
+from .project_files import project_files_router
+from .projects import StageIdentifier, projects_router
 from .quick_notes import QuickNotes
-from .store import Store, StoreError
+from .store import MATTER_KINDS, Store, StoreError
 from .todos import Todos
 
 Kind = Literal["contract", "archive", "collection", "litigation"]
 Identifier = Annotated[int, Field(gt=0, le=2**63 - 1)]
 BodyIdentifier = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+PROJECT_API_VERSION = 1
 
 
 class Form(BaseModel):
@@ -29,12 +35,14 @@ class Form(BaseModel):
 
 class RecordForm(Form):
     kind: Kind
-    date: str
-    contract_number: str = ""
-    subject: str = ""
+    date: str | None = None
+    contract_number: str | None = None
+    parent_contract_id: BodyIdentifier | None = None
+    case_number: str | None = None
+    subject: str | None = ""
     contract_type: str | None = None
-    company: str
-    title: str
+    company: str | None = None
+    title: str | None = None
     amount: str | None = None
     sales: str | None = None
     progress: str | None = None
@@ -54,6 +62,10 @@ class EventForm(Form):
     note: str = ""
     payment: str | None = None
     promise_date: str | None = None
+    category: str = Field(default="", max_length=100)
+    appointment_date: str | None = None
+    file_ids: list[BodyIdentifier] = Field(default_factory=list)
+    stage_id: StageIdentifier | None = None
 
 
 class AddEventForm(EventForm):
@@ -64,10 +76,17 @@ class AddEventForm(EventForm):
 class CreateForm(RecordForm):
     request_id: str = Field(min_length=1, max_length=128)
     allow_suffix: bool = False
+    source_contract_id: BodyIdentifier | None = None
+    project_id: BodyIdentifier | None = None
+    # Preserve idempotency when a pre-upgrade client retries an earlier creation request.
+    milestone_id: BodyIdentifier | None = None
 
 
 class PreviewForm(RecordForm):
     record_id: int | None = None
+    project_id: BodyIdentifier | None = None
+    source_contract_id: BodyIdentifier | None = None
+    draft_project: StrictBool = False
     allow_suffix: bool = False
 
 
@@ -76,6 +95,10 @@ class SettingsForm(Form):
     backup_dir: str | None = None
     backup_time: str | None = None
     backup_keep: int | None = Field(default=None, ge=1)
+
+
+class NavigationForm(Form):
+    navigation_order: list[str]
 
 
 class SubjectForm(Form):
@@ -88,6 +111,7 @@ class TodoForm(Form):
     due_date: str | None = None
     done: StrictBool = False
     record_id: BodyIdentifier | None = None
+    project_id: BodyIdentifier | None = None
     request_id: str = Field(min_length=1, max_length=128)
 
 
@@ -97,12 +121,17 @@ class TodoPatch(Form):
     due_date: str | None = None
     done: StrictBool | None = None
     record_id: BodyIdentifier | None = None
+    project_id: BodyIdentifier | None = None
 
 
-class QuickNoteForm(Form):
-    record_id: BodyIdentifier
+class QuickNoteEdit(Form):
     event_date: str
     note: str = Field(min_length=1, max_length=10000)
+    stage_id: StageIdentifier | None = None
+
+
+class QuickNoteForm(QuickNoteEdit):
+    record_id: BodyIdentifier
     request_id: str = Field(min_length=1, max_length=128)
 
 
@@ -123,7 +152,7 @@ class RestoreForm(Form):
     destination: str
 
 
-def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
+def create_app(state_dir: Path, *, schedule: bool = True, assets: Path | None = None) -> FastAPI:
     state_dir = state_dir.resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
     store = Store(state_dir / "workboard.sqlite3")
@@ -168,6 +197,8 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
         )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path in {"/", "/index.html"}:
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.exception_handler(StoreError)
@@ -184,7 +215,13 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
 
     @app.get("/api/settings")
     def settings():
-        return {"workspace": store.workspace(), "subjects": store.subjects(), **backups.settings(), "token": token}
+        return {"project_api_version": PROJECT_API_VERSION, "workspace": store.workspace(),
+                "subjects": store.subjects(), "navigation_order": store.navigation_order(),
+                "contract_types": store.contract_types(), **backups.settings(), "token": token}
+
+    @app.put("/api/settings/navigation")
+    def save_navigation(data: NavigationForm):
+        return {"navigation_order": store.set_navigation_order(data.navigation_order)}
 
     @app.post("/api/settings/subjects")
     def add_subject(data: SubjectForm):
@@ -203,8 +240,15 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
 
     @app.post("/api/preview")
     def preview(data: PreviewForm):
-        return store.preview(data.model_dump(exclude={"record_id", "allow_suffix"}, exclude_unset=True),
-                             record_id=data.record_id, allow_suffix=data.allow_suffix)
+        has_context = data.draft_project or data.project_id or data.source_contract_id or data.record_id
+        if not has_context and data.date is None:
+            raise StoreError("请填写登记日期。", 422)
+        payload = data.model_dump(
+            exclude={"record_id", "allow_suffix", "project_id", "source_contract_id", "draft_project"},
+            exclude_unset=True)
+        return store.preview(payload, record_id=data.record_id, allow_suffix=data.allow_suffix,
+                             project_id=data.project_id, source_contract_id=data.source_contract_id,
+                             draft_project=data.draft_project)
 
     @app.get("/api/quick-notes")
     def list_quick_notes(page: Annotated[int, Field(ge=1)] = 1, record_id: Identifier | None = None):
@@ -212,12 +256,21 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
 
     @app.post("/api/quick-notes")
     def create_quick_note(data: QuickNoteForm):
-        return quick_notes.create(data.record_id, data.event_date, data.note, data.request_id)
+        return quick_notes.create(data.record_id, data.event_date, data.note, data.request_id, stage_id=data.stage_id)
+
+    @app.put("/api/quick-notes/{note_id}")
+    def update_quick_note(note_id: Identifier, data: QuickNoteEdit):
+        return quick_notes.update(note_id, data.event_date, data.note, stage_id=data.stage_id)
+
+    @app.delete("/api/quick-notes/{note_id}")
+    def remove_quick_note(note_id: Identifier):
+        return quick_notes.delete(note_id)
 
     @app.get("/api/todos")
     def list_todos(q: str = "", status: Literal["open", "done"] | None = None,
-                   kind: Kind | None = None, record_id: Identifier | None = None):
-        return todos.list(q, status, kind, record_id)
+                   kind: Kind | None = None, record_id: Identifier | None = None,
+                   project_id: Identifier | None = None):
+        return todos.list(q, status, kind, record_id, project_id)
 
     @app.post("/api/todos")
     def create_todo(data: TodoForm):
@@ -246,8 +299,12 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
 
     @app.post("/api/records")
     def create(data: CreateForm):
-        return store.create(data.model_dump(exclude={"request_id", "allow_suffix"}, exclude_unset=True),
-                            data.request_id, data.allow_suffix)
+        if data.project_id is None and data.source_contract_id is None and data.date is None:
+            raise StoreError("请填写登记日期。", 422)
+        payload = data.model_dump(
+            exclude={"request_id", "allow_suffix", "source_contract_id", "project_id", "milestone_id"}, exclude_unset=True)
+        return store.create(payload, data.request_id, data.allow_suffix, source_contract_id=data.source_contract_id,
+                            project_id=data.project_id, legacy_milestone_id=data.milestone_id)
 
     @app.get("/api/records/{record_id}")
     def detail(record_id: int):
@@ -262,10 +319,30 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
         store.delete(record_id)
         return {"deleted": True}
 
+    @app.get("/api/records/{contract_id}/archives")
+    def contract_archives(contract_id: Identifier):
+        return store.linked_archives(contract_id)
+
+    @app.put("/api/records/{contract_id}/archives/{archive_id}")
+    def link_archive(contract_id: Identifier, archive_id: Identifier):
+        return store.set_archive_link(contract_id, archive_id, True)
+
+    @app.delete("/api/records/{contract_id}/archives/{archive_id}")
+    def unlink_archive(contract_id: Identifier, archive_id: Identifier):
+        return store.set_archive_link(contract_id, archive_id, False)
+
     @app.post("/api/records/{record_id}/files")
     async def receive_file(record_id: int, request: Request):
         return await import_file(
             store, record_id, request.headers.get("x-workboard-filename"), request.stream(),
+            content_type=request.headers.get("content-type"),
+        )
+
+    @app.post("/api/records/{record_id}/folders")
+    async def receive_folder(record_id: int, request: Request):
+        return await import_folder(
+            store, record_id, request.headers.get("x-workboard-filename"),
+            request.headers.get("x-workboard-manifest-size"), request.stream(),
             content_type=request.headers.get("content-type"),
         )
 
@@ -306,7 +383,15 @@ def create_app(state_dir: Path, *, schedule: bool = True) -> FastAPI:
     def restore(data: RestoreForm):
         return backups.restore(data.archive, data.destination)
 
-    assets = Path(__file__).resolve().parents[1] / "web" / "dist"
+    app.include_router(work_accounts_router(store))
+    app.include_router(contract_versions_router(store))
+    app.include_router(projects_router(store))
+    for kind in MATTER_KINDS:
+        app.include_router(project_files_router(store, kind))
+    app.include_router(finance_router(store))
+
+    if assets is None:
+        assets = Path(__file__).resolve().parents[1] / "web" / "dist"
     if assets.is_dir():
         app.mount("/", StaticFiles(directory=assets, html=True), name="interface")
     return app
