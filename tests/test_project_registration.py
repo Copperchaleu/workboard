@@ -73,6 +73,77 @@ class ProjectRegistrationTest(unittest.TestCase):
         self.assertEqual((Path(changed["path"]) / original.name).read_text(encoding="utf-8"), "虚构签署件")
         self.assertFalse(original.exists())
 
+    def test_new_contract_and_archive_sync_only_the_edited_project_fields(self):
+        self.call("POST", "/settings/subjects", {"name": "新登记主体"})
+        project = self.call("POST", "/projects", {
+            "title": "采购项目", "subject": "新登记主体", "company": "原对方单位",
+            "project_number": "P-31", "owner_name": "原对接人", "owner_contact": "原联系方式",
+            "contract_amount": "50", "priority": "优先级2", "note": "项目备注", "request_id": "shared-fields",
+        })
+        project_path = f"/projects/{project['id']}"
+        contract = self.call("POST", "/records", {
+            "kind": "contract", "project_id": project["id"], "request_id": "shared-contract",
+            "title": "修订采购项目", "subject": "虚构主体", "company": "新对方单位",
+            "contract_number": "HT-31", "sales": "新对接人", "amount": "52.50",
+            "sync_project_fields": ["title", "company", "sales", "amount"],
+        })
+        self.assertEqual(contract["managed_project"]["title"], "修订采购项目")
+        self.assertEqual(contract["amount"], "52.5")
+        expected = {**project, "title": "修订采购项目", "company": "新对方单位", "owner_name": "新对接人",
+                    "contract_amount": "52.5"}
+        detail = self.call("GET", project_path)
+        self.assertEqual({key: detail[key] for key in expected}, expected)
+
+        archive = self.call("POST", "/records", {
+            "kind": "archive", "project_id": project["id"], "request_id": "shared-archive",
+            "title": "修订采购项目", "subject": "虚构主体", "company": "", "sales": "新对接人",
+            "contract_number": "DA-31", "amount": "", "sync_project_fields": ["subject", "company", "amount"],
+        })
+        expected.update(subject="虚构主体", company="", contract_amount=None)
+        detail = self.call("GET", project_path)
+        self.assertEqual({key: detail[key] for key in expected}, expected)
+        self.assertEqual({row["id"]: row["contract_number"] for row in detail["records"]},
+                         {contract["id"]: "HT-31", archive["id"]: "DA-31"})
+        self.assertEqual(self.call("GET", f"/records/{contract['id']}")["path"], contract["path"])
+
+    def test_project_field_sync_commits_with_registration_and_does_not_reapply_on_retry(self):
+        project_id = self.project["id"]
+        project_path = f"/projects/{project_id}"
+        data = {"project_id": project_id, "kind": "archive", "title": "修改后的设备项目",
+                "request_id": "retry-project-sync", "sync_project_fields": ["title"]}
+        with patch("workboard.store._rename", side_effect=OSError("模拟目录不可写")):
+            failed = self.client.post("/api/records", json=data)
+        self.assertEqual(failed.status_code, 503, failed.text)
+        before = self.call("GET", project_path)
+        self.assertEqual(before["title"], self.project["title"])
+        self.assertEqual(before["records"], [])
+
+        saved = self.call("POST", "/records", data)
+        self.assertTrue(Path(saved["path"]).is_dir())
+        self.assertEqual(self.call("GET", project_path)["title"], data["title"])
+        self.call("PUT", project_path, {"title": "随后编辑的项目名称"})
+        self.assertEqual(self.call("POST", "/records", data)["id"], saved["id"])
+        self.assertEqual(self.call("GET", project_path)["title"], "随后编辑的项目名称")
+
+    def test_project_edit_keeps_precedence_over_interrupted_registration(self):
+        project_id = self.project["id"]
+        project_path = f"/projects/{project_id}"
+        data = {"project_id": project_id, "kind": "contract", "title": "登记时的项目名称",
+                "request_id": "interrupted-project-sync", "sync_project_fields": ["title"]}
+
+        def interrupt_after_rename(source, destination):
+            source.rename(destination)
+            raise OSError("模拟目录更名后中断")
+
+        with patch("workboard.store._rename", side_effect=interrupt_after_rename):
+            response = self.client.post("/api/records", json=data)
+        self.assertEqual(response.status_code, 503, response.text)
+
+        self.call("PUT", project_path, {"title": "后来保存的项目名称"})
+        detail = self.call("GET", project_path)
+        self.assertEqual(detail["title"], "后来保存的项目名称")
+        self.assertEqual([row["title"] for row in detail["records"]], [data["title"]])
+
     def test_project_registration_requires_title_and_existing_project(self):
         data = {"kind": "archive", "date": "", "project_id": self.project["id"], "request_id": "bad"}
         response = self.client.post("/api/records", json={**data, "title": " "})

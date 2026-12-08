@@ -28,6 +28,8 @@ _ACCOUNT_NAVIGATION = (*_PREVIOUS_NAVIGATION, "accounts")
 DEFAULT_NAVIGATION = ("todos", "projects", *KINDS, "accounts")
 TYPES = ("采购合同", "销售合同", "其他合同")
 FIELDS = ("kind", "date", "contract_type", "company", "title", "amount", "sales", "contract_number", "subject")
+RECORD_PROJECT_FIELDS = {"title": "title", "subject": "subject", "company": "company",
+                         "amount": "contract_amount", "sales": "owner_name"}
 CONTACT_FIELDS = ("sales_name", "sales_contact", "client_name", "client_contact")
 INSTITUTION_FIELDS = ("court_name", "court_contact_name", "court_contact")
 PROJECT_CONTACT_FIELDS = ("owner_name", "owner_contact", "counterparty_contact_name", "counterparty_contact", *INSTITUTION_FIELDS)
@@ -217,6 +219,18 @@ def _fields(payload, *, subjects, require_number=True, project_registration=Fals
                 raise StoreError("项目联系人、机构及联系方式须为文本。")
             data[field] = (value or "").strip()
     return data
+
+
+def _registration_project_changes(payload, data, fields, project_id):
+    if not fields:
+        return {}
+    if project_id is None or data["kind"] not in ("contract", "archive"):
+        raise StoreError("只有关联项目的合同或档案登记可以同步项目信息。", 422)
+    if any(field not in RECORD_PROJECT_FIELDS or field not in payload for field in fields):
+        raise StoreError("请填写需要同步的项目字段。", 422)
+    if any(len(data[field]) > 200 for field in ("title", "company", "sales") if field in fields):
+        raise StoreError("项目名称、对方单位和对接人须在 200 个字符以内。", 422)
+    return {RECORD_PROJECT_FIELDS[field]: data[field] for field in fields}
 
 
 def _folder_parts(data):
@@ -922,6 +936,11 @@ class Store:
                               SELECT id,? FROM records WHERE id=? AND kind='contract'""", (record_id, source))
             if (project_id := op.get("project_id")) is not None:
                 _link_project_record(db, record_id, project_id)
+                if changes := op.get("project_changes"):
+                    columns = [field for field in RECORD_PROJECT_FIELDS.values() if field in changes]
+                    assignments = ", ".join(f"{field}=?" for field in columns)
+                    db.execute(f"UPDATE projects SET {assignments} WHERE id=? AND deleted_at IS NULL",
+                               (*(changes[field] for field in columns), project_id))
                 if (legacy_milestone := op.get("milestone_id")) is not None:
                     # An older journal and its original database retain the former relationship.
                     db.execute("""UPDATE project_record_links SET milestone_id=(
@@ -989,7 +1008,7 @@ class Store:
             db.commit()
 
     def create(self, payload, request_id, allow_suffix=False, *, source_contract_id=None,
-               project_id=None, legacy_milestone_id=None):
+               project_id=None, legacy_milestone_id=None, sync_project_fields=()):
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
             raise StoreError("缺少有效的建档请求编号。")
         if legacy_milestone_id is not None and project_id is None:
@@ -1016,6 +1035,9 @@ class Store:
             # Exact replay of pre-upgrade requests uses the original fingerprint format.
             optional = (*PROJECT_DETAILS, "contract_number", "subject", "parent_contract_id", "case_number")
             fingerprint = {k: v for k, v in data.items() if v or k not in optional}
+            project_changes = _registration_project_changes(payload, data, sync_project_fields, project_id)
+            if project_changes:
+                fingerprint["project_changes"] = project_changes
             if source_contract_id is not None:
                 if data["kind"] != "archive":
                     raise StoreError("只有档案库记录可从合同审核建档。")
@@ -1040,7 +1062,8 @@ class Store:
                     _require_review_subject(payload, data)
                 self._use_saved_contract_type(db, data)
                 op = self._stage_create(db, root, token, data, initial, allow_suffix,
-                                        source_contract_id=source_contract_id, project_id=linked_project_id)
+                                        source_contract_id=source_contract_id, project_id=linked_project_id,
+                                        project_changes=project_changes)
             rid = self._finish(db, token, op, True)
             return self._view(db, self._row(db, rid), root)
 

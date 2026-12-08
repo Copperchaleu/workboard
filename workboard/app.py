@@ -78,6 +78,7 @@ class CreateForm(RecordForm):
     allow_suffix: bool = False
     source_contract_id: BodyIdentifier | None = None
     project_id: BodyIdentifier | None = None
+    sync_project_fields: set[Literal["title", "subject", "company", "amount", "sales"]] = Field(default_factory=set)
     # Preserve idempotency when a pre-upgrade client retries an earlier creation request.
     milestone_id: BodyIdentifier | None = None
 
@@ -302,9 +303,11 @@ def create_app(state_dir: Path, *, schedule: bool = True, assets: Path | None = 
         if data.project_id is None and data.source_contract_id is None and data.date is None:
             raise StoreError("请填写登记日期。", 422)
         payload = data.model_dump(
-            exclude={"request_id", "allow_suffix", "source_contract_id", "project_id", "milestone_id"}, exclude_unset=True)
+            exclude={"request_id", "allow_suffix", "source_contract_id", "project_id", "sync_project_fields", "milestone_id"},
+            exclude_unset=True)
         return store.create(payload, data.request_id, data.allow_suffix, source_contract_id=data.source_contract_id,
-                            project_id=data.project_id, legacy_milestone_id=data.milestone_id)
+                            project_id=data.project_id, legacy_milestone_id=data.milestone_id,
+                            sync_project_fields=data.sync_project_fields)
 
     @app.get("/api/records/{record_id}")
     def detail(record_id: int):

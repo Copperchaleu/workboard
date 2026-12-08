@@ -469,6 +469,7 @@ class Projects:
 
     def save(self, form, project_id=None):
         with self.store._session() as db:
+            self.store._settle(db)
             data = {field: getattr(form, field).strip() for field in PROJECT_FIELDS}
             contacts = {field: getattr(form, field).strip() for field in PROJECT_CONTACT_FIELDS}
             contract_amount = _money((form.contract_amount or "").strip())
