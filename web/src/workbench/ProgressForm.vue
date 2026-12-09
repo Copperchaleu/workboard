@@ -2,11 +2,12 @@
 import { computed, ref, watch } from 'vue';
 import TextField from './TextField.vue';
 import { api, changed, fail, newKey, projects, revision, today } from './client';
-import { progressPath, type Activity, type MatterKind, type Project, type ProjectDetail, type Stage } from './types';
+import { progressPath, projectOptionLabel, type Activity, type MatterKind, type Project, type ProjectDetail, type Stage } from './types';
 
 type Context = 'general' | MatterKind;
-const props = defineProps<{project?:Project; context?:Context; activity?:Activity; shortcut?:boolean}>();
-const emit = defineEmits<{saved:[activityId:string]}>();
+type TodoDraft = {title:string; note:string; due_date:string; projectId?:number};
+const props = defineProps<{project?:Project; context?:Context; activity?:Activity; shortcut?:boolean; initialTodo?:TodoDraft}>();
+const emit = defineEmits<{saved:[activityId:string]; saving:[value:boolean]}>();
 const projectId = ref<number>();
 const stageId = ref<string>();
 const fetchedStages = ref<Stage[]>([]);
@@ -22,6 +23,8 @@ const next = ref(false);
 const todoTitle = ref('');
 const todoDue = ref('');
 const saving = ref(false);
+const creatingTodo = computed(() => Boolean(props.initialTodo));
+const includeTodo = computed(() => creatingTodo.value || next.value);
 const project = computed(() => props.project ?? projects.value.find(item => item.id === projectId.value));
 const inlineStages = computed(() => (project.value as ProjectDetail | undefined)?.stages);
 const stages = computed(() => inlineStages.value ?? fetchedStages.value);
@@ -38,30 +41,49 @@ const quickNote = computed(() => props.activity?.type === 'quick_note');
 const categoryOptions = computed(() => matterKind.value === 'litigation'
   ? ['立案','举证','开庭','仲裁','和解','履行','执行','机构沟通','对方沟通'] : ['电话沟通','邮件沟通','会议沟通','催款函','律师函','送达回执']);
 const validStage = computed(() => Boolean(selectedStage.value || (props.activity && stageId.value === previousStage.value?.id)));
-const ready = computed(() => Boolean(project.value && validStage.value && day.value && note.value.trim()));
+const ready = computed(() => Boolean(project.value && !stageLoading.value && !stageError.value && validStage.value && day.value && note.value.trim() &&
+  (!creatingTodo.value || todoTitle.value.trim())));
 let requestId = newKey();
+let categoryLookup: {kind: MatterKind; atRevision: number; choices: Promise<string[]>} | undefined;
 
 function asMatterKind(value: string | null | undefined): MatterKind | undefined {
   return value === 'collection' || value === 'litigation' ? value : undefined;
 }
+function loadCategoryChoices(): Promise<string[]> {
+  const kind = matterKind.value;
+  if (!kind) return Promise.resolve([]);
+  const atRevision = revision.value;
+  if (categoryLookup?.kind === kind && categoryLookup.atRevision === atRevision) return categoryLookup.choices;
+  const choices = api<string[]>(`/projects/progress-categories?kind=${kind}`).catch(() => {
+    if (categoryLookup?.choices === choices) categoryLookup = undefined;
+    return [];
+  });
+  categoryLookup = {kind, atRevision, choices};
+  return choices;
+}
 function reset() {
   const activity = props.activity;
-  projectId.value = props.project?.id;
+  const draft = props.initialTodo;
+  projectId.value = props.project?.id ?? draft?.projectId;
   stageId.value = activity?.stage?.id;
   day.value = activity?.date || today();
-  note.value = activity?.note ?? '';
+  note.value = activity?.note ?? draft?.note ?? '';
   promise.value = activity?.promise_date ?? '';
   category.value = activity?.category ?? '';
   appointment.value = activity?.appointment_date ?? '';
   next.value = false;
-  todoTitle.value = '';
-  todoDue.value = '';
+  todoTitle.value = draft?.title ?? '';
+  todoDue.value = draft?.due_date ?? '';
   requestId = newKey();
 }
+function todoDraft(): TodoDraft {
+  return {title:todoTitle.value, note:note.value, due_date:todoDue.value, projectId:project.value?.id};
+}
+defineExpose({todoDraft});
 watch(() => [props.project?.id, props.context, props.activity?.id], reset, {immediate:true});
 watch(() => project.value?.id, () => { stageId.value = previousStage.value?.id; });
-watch([() => project.value?.id, inlineStages, revision, stageRetry], async ([id, embedded], _previous, onCleanup) => {
-  fetchedStages.value = [];
+watch([() => project.value?.id, inlineStages, revision, stageRetry], async ([id, embedded], [previousId], onCleanup) => {
+  if (id !== previousId) fetchedStages.value = [];
   stageError.value = false;
   stageLoading.value = Boolean(id && !embedded);
   if (!id || embedded) return;
@@ -85,6 +107,7 @@ watch(matterKind, (_kind, previous) => {
 async function submit() {
   if (!ready.value || saving.value || !project.value) return;
   saving.value = true;
+  emit('saving', true);
   try {
     const activity = props.activity;
     const kind = matterKind.value;
@@ -106,16 +129,17 @@ async function submit() {
     } else {
       const result = await api<Activity>(`/projects/${project.value.id}/notes`, {data:{...details, request_id:requestId,
         ...(kind ? {record_kind:kind} : {}),
-        add_to_todos:next.value, todo_title:todoTitle.value.trim() || todoTitleFallback, todo_due_date:todoDue.value || null}});
+        add_to_todos:includeTodo.value, todo_title:todoTitle.value.trim() || todoTitleFallback, todo_due_date:todoDue.value || null}});
       savedId = result.id;
     }
     const selected = projectId.value;
+    categoryLookup = undefined;
     reset();
     if (props.shortcut) projectId.value = selected;
     emit('saved',savedId);
     await changed();
   } catch (reason) { fail(reason); }
-  finally { saving.value = false; }
+  finally { saving.value = false; emit('saving', false); }
 }
 </script>
 
@@ -123,12 +147,12 @@ async function submit() {
   <el-form label-position="top" class="form-grid progress-form" :disabled="saving" @submit.prevent="submit">
     <el-form-item v-if="!project || !props.project" label="所属项目" required class="span-all">
       <el-select v-model="projectId" filterable placeholder="搜索项目名称" aria-label="所属项目" class="field-control">
-        <el-option v-for="item in projects" :key="item.id" :value="item.id" :label="[item.title,item.project_number].filter(Boolean).join(' · ')" />
+        <el-option v-for="item in projects" :key="item.id" :value="item.id" :label="projectOptionLabel(item)" />
       </el-select>
     </el-form-item>
     <p v-else class="selected-project span-all">{{ project.title }}</p>
     <el-form-item label="所属阶段" :required="!activity">
-      <el-select v-model="stageId" filterable :disabled="!project || stageError" :loading="stageLoading"
+      <el-select v-model="stageId" filterable :disabled="!project || stageError || saving" :loading="stageLoading"
         :placeholder="!project ? '请先选择所属项目' : '请选择所属阶段'" aria-label="所属阶段" class="field-control">
         <el-option v-for="stage in stages" :key="stage.id" :value="stage.id" :label="stage.name">
           <span v-if="stage.color" class="stage-swatch" :style="{backgroundColor:stage.color}" aria-hidden="true" />{{ stage.name }}
@@ -143,23 +167,27 @@ async function submit() {
       <el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" aria-label="发生日期" class="field-control" />
     </el-form-item>
     <el-form-item label="进展内容" required class="span-all">
-      <el-input v-model="note" type="textarea" :rows="shortcut ? 3 : 5" :maxlength="10000" placeholder="写下沟通结果或项目进展" aria-label="进展内容" />
+      <el-input v-model="note" type="textarea" :rows="shortcut ? 3 : 5" :maxlength="10000"
+        :placeholder="creatingTodo ? '进展内容也会作为待办备注' : '写下沟通结果或项目进展'" aria-label="进展内容" />
     </el-form-item>
-    <el-form-item v-if="matterKind && !quickNote && !shortcut" label="业务节点">
-      <TextField v-model="category" label="业务节点" :choices="categoryOptions" :maxlength="100" />
+    <el-form-item v-if="matterKind && !quickNote" label="业务节点">
+      <TextField :key="matterKind" v-model="category" label="业务节点" :choices="categoryOptions" :load-choices="loadCategoryChoices"
+        :maxlength="100" :disabled="saving" />
     </el-form-item>
-    <el-form-item v-if="matterKind === 'litigation' && !quickNote && !shortcut" label="下次开庭或仲裁日期">
+    <el-form-item v-if="matterKind === 'litigation' && !quickNote" label="下次开庭或仲裁日期">
       <el-date-picker v-model="appointment" value-format="YYYY-MM-DD" aria-label="下次开庭或仲裁日期" class="field-control" />
     </el-form-item>
     <el-form-item v-if="matterKind === 'collection' && !quickNote" label="客户承诺日期">
       <el-date-picker v-model="promise" value-format="YYYY-MM-DD" aria-label="客户承诺日期" class="field-control" />
     </el-form-item>
-    <el-form-item v-if="!activity" class="span-all spaced-form-item"><el-checkbox v-model="next">加入我的待办</el-checkbox></el-form-item>
-    <template v-if="next && !activity">
-      <el-form-item label="下一步"><TextField v-model="todoTitle" label="下一步" placeholder="如：跟进付款" /></el-form-item>
-      <el-form-item label="截止日"><el-date-picker v-model="todoDue" value-format="YYYY-MM-DD" aria-label="截止日" class="field-control" /></el-form-item>
+    <el-form-item v-if="!activity && !creatingTodo" class="span-all spaced-form-item"><el-checkbox v-model="next">加入我的待办</el-checkbox></el-form-item>
+    <template v-if="includeTodo && !activity">
+      <el-form-item label="待办标题" :required="creatingTodo">
+        <TextField v-model="todoTitle" label="待办标题" placeholder="如：跟进付款" :maxlength="200" :disabled="saving" />
+      </el-form-item>
+      <el-form-item label="截止日期"><el-date-picker v-model="todoDue" value-format="YYYY-MM-DD" aria-label="截止日期" class="field-control" /></el-form-item>
     </template>
-    <div class="span-all"><el-button type="primary" :disabled="!ready" :loading="saving" native-type="submit">保存进展</el-button></div>
+    <div class="span-all"><el-button type="primary" :disabled="!ready" :loading="saving" native-type="submit">{{ creatingTodo ? '保存进展和待办' : '保存进展' }}</el-button></div>
   </el-form>
 </template>
 

@@ -25,7 +25,9 @@ KINDS = {"contract": "合同审核", "archive": "档案库", **MATTER_KINDS}
 LEDGER_RECORDS_ONLY = "records.id NOT IN (SELECT record_id FROM project_file_roots)"
 _PREVIOUS_NAVIGATION = ("todos", *KINDS)
 _ACCOUNT_NAVIGATION = (*_PREVIOUS_NAVIGATION, "accounts")
-DEFAULT_NAVIGATION = ("todos", "projects", *KINDS, "accounts")
+_PROJECT_NAVIGATION = ("todos", "projects", *KINDS, "accounts")
+DEFAULT_NAVIGATION = (*_PROJECT_NAVIGATION, "registry")
+REGISTRY_DIRECTORY = "工商管理"
 TYPES = ("采购合同", "销售合同", "其他合同")
 FIELDS = ("kind", "date", "contract_type", "company", "title", "amount", "sales", "contract_number", "subject")
 RECORD_PROJECT_FIELDS = {"title": "title", "subject": "subject", "company": "company",
@@ -395,6 +397,25 @@ def _safe(path):
     return path
 
 
+def _registry_originals(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registry_file_versions'").fetchone():
+        return db.execute("SELECT relative_path,size FROM registry_file_versions").fetchall()
+    return []
+
+
+def _check_registry_originals(root, originals):
+    base = root / REGISTRY_DIRECTORY
+    for original, size in originals:
+        parts = original.split("/")
+        if parts[0] != REGISTRY_DIRECTORY or any(part in ("", ".", "..") or "\\" in part for part in parts):
+            raise StoreError("工商档案中有无效的文件路径。", 409)
+        path = _safe(root.joinpath(*parts))
+        if base not in path.parents or not path.is_file():
+            raise StoreError(f"工商档案原件不可用：{path}", 409)
+        if path.stat().st_size != size:
+            raise StoreError(f"工商档案原件大小与留档记录不一致：{path}", 409)
+
+
 def _identity(path):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode):
@@ -652,7 +673,8 @@ class Store:
                 order = None
             if _valid_navigation_order(order):
                 return order
-            if any(_valid_navigation_order(order, keys) for keys in (_ACCOUNT_NAVIGATION, _PREVIOUS_NAVIGATION)):
+            if any(_valid_navigation_order(order, keys) for keys in (
+                    _PROJECT_NAVIGATION, _ACCOUNT_NAVIGATION, _PREVIOUS_NAVIGATION)):
                 return [*order, *(key for key in DEFAULT_NAVIGATION if key not in order)]
         return list(DEFAULT_NAVIGATION)
 
@@ -686,8 +708,10 @@ class Store:
     def set_workspace(self, path):
         root = _absolute(path).resolve()
         with self._session() as db:
-            if self._root(db) != root and db.execute("SELECT 1 FROM records UNION ALL SELECT 1 FROM pending LIMIT 1").fetchone():
-                raise StoreError("已有登记，迁移工作目录请使用备份恢复。", 409)
+            if self._root(db) != root:
+                occupied = db.execute("SELECT 1 FROM records UNION ALL SELECT 1 FROM pending LIMIT 1").fetchone()
+                if occupied or _registry_originals(db):
+                    raise StoreError("已有登记，迁移工作目录请使用备份恢复。", 409)
             for category in KINDS.values():
                 _safe(root / category).mkdir(parents=True, exist_ok=True)
             db.execute("INSERT OR REPLACE INTO settings VALUES('workspace', ?)", (str(root),))
@@ -698,6 +722,7 @@ class Store:
         if not root.is_dir():
             raise StoreError("恢复工作目录不存在。")
         with self._session() as db:
+            _check_registry_originals(root, _registry_originals(db))
             db.execute("DELETE FROM pending")
             for row in db.execute("SELECT * FROM records").fetchall():
                 self._path(root, {**dict(row), "external": None})
@@ -1430,13 +1455,17 @@ class Store:
             self._settle(db)
             entries = []
             rows = db.execute("SELECT * FROM records ORDER BY id").fetchall()
-            # Standalone todos can be registered before a workspace is selected.
-            root = self._required_root(db) if rows else None
+            originals = _registry_originals(db)
+            # Standalone notes and company metadata can exist before choosing a workspace.
+            root = self._required_root(db) if rows or originals else None
             for row in rows:
                 issue = self._scan(db, row, root)
                 if issue:
                     raise StoreError(f"目录未能完整备份：{issue}", 409)
                 entries.append((f'{KINDS[row["kind"]]}/{row["folder"]}', self._path(root, row)))
+            if originals:
+                _check_registry_originals(root, originals)
+                entries.append((REGISTRY_DIRECTORY, _safe(root / REGISTRY_DIRECTORY)))
             db.commit()
             with contextlib.closing(sqlite3.connect(snapshot_path)) as destination:
                 db.backup(destination)

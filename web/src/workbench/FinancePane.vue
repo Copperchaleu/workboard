@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus } from '@element-plus/icons-vue';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import TextField from './TextField.vue';
 import { api, changed, confirmAction, fail, messageOf, newKey, revision, today } from './client';
@@ -156,8 +157,8 @@ async function remove(path: string, prompt: string) {
     <div class="panel-title finance-heading">
       <h2>应收与回款</h2>
       <div class="actions">
-        <el-button :disabled="!finance || saving" @click="editInstallment()">新增应收分期</el-button>
-        <el-button type="primary" :disabled="!finance || saving" @click="editReceipt()">登记到账</el-button>
+        <el-button :icon="Plus" :disabled="!finance || saving" @click="editInstallment()">新增应收分期</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="!finance || saving" @click="editReceipt()">登记到账</el-button>
       </div>
     </div>
 
@@ -167,8 +168,8 @@ async function remove(path: string, prompt: string) {
     <template v-if="finance">
       <dl class="metric-grid finance-metrics">
         <div><dt>应收合计</dt><dd>{{ finance.total_due }} <small>万元</small></dd></div>
-        <div><dt>已回款</dt><dd>{{ finance.total_received }} <small>万元</small></dd></div>
-        <div><dt>剩余应收</dt><dd>{{ finance.remaining_receivable }} <small>万元</small></dd></div>
+        <div class="finance-received"><dt>已回款</dt><dd>{{ finance.total_received }} <small>万元</small></dd></div>
+        <div class="finance-remaining"><dt>剩余应收</dt><dd>{{ finance.remaining_receivable }} <small>万元</small></dd></div>
       </dl>
 
       <section aria-label="应收分期" class="finance-section">
@@ -307,12 +308,14 @@ async function remove(path: string, prompt: string) {
 .finance-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap: 10px; margin: 0; }
 .finance-metrics > div { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px; }
 .finance-metrics dt { font-size: 0.8125rem; color: var(--el-text-color-secondary); }
-.finance-metrics dd { margin: 4px 0 0; font-weight: 650; font-size: 1.25rem; overflow-wrap: anywhere; }
+.finance-metrics dd { margin: 4px 0 0; font-weight: 700; font-size: 1.45rem; font-variant-numeric:tabular-nums; overflow-wrap: anywhere; }
+.finance-received dd { color:var(--teal); }
+.finance-remaining dd { color:#925b10; }
 .finance-metrics small { font-weight: 400; font-size: 0.75rem; }
 .finance-scroll { overflow-x: auto; }
 .finance-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
 .finance-table th, .finance-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--el-border-color-lighter); vertical-align: top; }
-.finance-table thead th { background: var(--el-fill-color-light); white-space: nowrap; }
+.finance-table thead th { background: var(--table-head); white-space: nowrap; font-size:12px; color:var(--subtle); }
 .finance-table tbody th { font-weight: 500; min-width: 100px; }
 .finance-table small { display: block; margin-top: 4px; }
 .finance-table .finance-active { background: var(--el-color-primary-light-9); }

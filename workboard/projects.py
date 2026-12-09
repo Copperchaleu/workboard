@@ -23,6 +23,7 @@ BodyIdentifier = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 StageIdentifier = Annotated[str, Field(min_length=1, max_length=128)]
 ProjectStatus = Literal["pending", "active", "paused", "done"]
 RecordStatus = Literal["active", "closed", "transferred"]
+MatterKind = Literal["collection", "litigation"]
 GeneratedCard = Literal["stage_change", "milestone", "contract_version", "hearing", "appointment", "project_appointment", "receipt"]
 PROJECT_FIELDS = ("subject", "company", "title", "project_number", "status", "note")
 RECORD_FIELDS = ("id", "kind", "title", "subject", "company", "contract_number", "contract_type", "date",
@@ -191,7 +192,7 @@ class ProjectNoteEdit(ProjectNoteForm):
 
 class ProjectNoteCreate(ProjectNoteForm):
     request_id: str = Field(min_length=1, max_length=128)
-    record_kind: Literal["collection", "litigation"] | None = None
+    record_kind: MatterKind | None = None
     add_to_todos: StrictBool = False
     todo_title: str | None = Field(default=None, max_length=200)
     todo_due_date: str | None = None
@@ -315,7 +316,8 @@ def _fill_project_todos(db, projects, params):
     next_todos = db.execute("""
         WITH open_todos AS (
             SELECT t.id,t.title,t.due_date,t.done,t.record_id,COALESCE(t.project_id,l.project_id) AS project_id
-            FROM todos AS t LEFT JOIN project_record_links AS l ON l.record_id=t.record_id WHERE NOT t.done
+            FROM todos AS t LEFT JOIN project_record_links AS l ON l.record_id=t.record_id
+            WHERE NOT t.done AND t.parent_id IS NULL
         ), ranked AS (
             SELECT *,ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY due_date IS NULL,due_date,id DESC) AS rank
             FROM open_todos WHERE project_id IN (
@@ -431,6 +433,44 @@ class Projects:
             self.store._settle(db)
             return _project_detail(db, project_id)
 
+    def gantt(self):
+        params = _parameters(None)
+        with self.store._session() as db:
+            self.store._settle(db)
+            items = {row["id"]: {"project_id": row["id"], "first_activity_date": None, "stage_changes": [], "activities": []}
+                     for row in db.execute("SELECT id FROM projects WHERE deleted_at IS NULL ORDER BY id")}
+            rows = db.execute(TIMELINE + f"""SELECT * FROM timeline WHERE date != '' AND date<=:today
+                AND (type='stage_change' OR (NOT {HIDDEN_CARD} AND
+                    (type IN {ACTIVITY_TYPES} OR type IN ('milestone','contract_version','receipt'))))
+                ORDER BY date,COALESCE(added_order,0),source_id,type""", params)
+            for row in rows:
+                schedule = items[row["project_id"]]
+                activity = _timeline_item(row)
+                fields = {"date": activity["date"], "added_order": activity.get("added_order")}
+                if activity["type"] == "stage_change":
+                    schedule["stage_changes"].append({**fields, "from_stage": activity["from_stage"], "stage": activity["to_stage"]})
+                    continue
+                if schedule["first_activity_date"] is None:
+                    schedule["first_activity_date"] = activity["date"]
+                stage = activity.get("stage")
+                if stage is None:
+                    kind = activity["record_kind"]
+                    if kind == "contract":
+                        stage_id = "review"
+                    elif kind in MATTER_KINDS and activity["type"] != "milestone":
+                        stage_id = kind
+                    else:
+                        stage_id = None
+                    if stage_id is not None:
+                        stage = next((value for value in read_stages(row["stage_palette"]) if value["id"] == stage_id), None)
+                label = activity["note"].strip() or activity.get("category")
+                if not label and activity["payment"] is not None:
+                    label = f"到账 {activity['payment']} 万元"
+                label = label or activity["title"]
+                schedule["activities"].append({**fields, "id": activity["id"], "stage": stage,
+                                               "label": label if len(label) <= 240 else label[:239] + "…"})
+        return {"as_of": params["today"], "items": list(items.values())}
+
     def set_star(self, project_id, starred):
         with self.store._session() as db:
             updated = db.execute("UPDATE projects SET starred=? WHERE id=? AND deleted_at IS NULL",
@@ -466,6 +506,22 @@ class Projects:
                 ORDER BY {TIMELINE_ORDER} LIMIT 12""", _parameters(None)).fetchall()
             return [{**item, "project_id": row["project_id"], "project_title": row["project_title"]}
                     for row, item in zip(rows, _timeline_items(db, rows))]
+
+    def progress_categories(self, kind):
+        with self.store._session() as db:
+            rows = db.execute("""WITH categories(label,position,event_date) AS (
+                SELECT TRIM(n.category), added.position, n.event_date
+                FROM project_notes AS n JOIN projects AS p ON p.id=n.project_id
+                LEFT JOIN project_timeline_order AS added ON added.source_table='project_notes' AND added.source_id=n.id
+                WHERE n.record_kind=:kind AND NOT n.deleted AND p.deleted_at IS NULL
+                UNION ALL
+                SELECT TRIM(e.category), added.position, e.event_date
+                FROM matter_events AS e JOIN records AS r ON r.id=e.record_id
+                LEFT JOIN project_timeline_order AS added ON added.source_table='matter_events' AND added.source_id=e.id
+                WHERE r.kind=:kind
+            ) SELECT label FROM categories WHERE label!='' GROUP BY label
+            ORDER BY MAX(position) DESC,MAX(event_date) DESC,label""", {"kind": kind})
+            return [row["label"] for row in rows]
 
     def save(self, form, project_id=None):
         with self.store._session() as db:
@@ -719,6 +775,14 @@ def projects_router(store):
     @router.get("/recent-progress")
     def recent_progress():
         return projects.recent_progress()
+
+    @router.get("/progress-categories")
+    def progress_categories(kind: MatterKind):
+        return projects.progress_categories(kind)
+
+    @router.get("/gantt")
+    def project_gantt():
+        return projects.gantt()
 
     @router.post("/progress-export")
     def export_progress(data: ProgressExport):

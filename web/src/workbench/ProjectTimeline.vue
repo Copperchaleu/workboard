@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { Plus } from '@element-plus/icons-vue';
+import FileSummary from './FileSummary.vue';
 import ProgressForm from './ProgressForm.vue';
 import { api, changed, confirmAction, fail, openFile } from './client';
 import { editableProgress, kinds, labels, progressPath, projectHref, type Activity, type Kind, type Page, type ProjectDetail } from './types';
@@ -31,9 +33,9 @@ function matchesFilter(item: Activity) {
   return filter.value === 'all' || (filter.value === 'project' ? !item.record_kind : item.record_kind === filter.value);
 }
 function compareCards(left: Activity, right: Activity) {
+  if (left.date !== right.date) return right.date.localeCompare(left.date);
   const added = (right.added_order ?? 0) - (left.added_order ?? 0);
   if (added) return added;
-  if (!left.added_order && left.date !== right.date) return right.date.localeCompare(left.date);
   return Number(editableProgress(right)) - Number(editableProgress(left));
 }
 function activityType(item: Activity) {
@@ -55,7 +57,7 @@ function summary(item: Activity) {
 async function showDetail() {
   detailOpen.value = true;
   await nextTick();
-  if (!listPanel.value?.getClientRects().length) {
+  if (detailPanel.value && getComputedStyle(detailPanel.value).position === 'static') {
     detailHeading.value?.focus({ preventScroll: true });
     detailPanel.value?.scrollIntoView({ block: 'start' });
   }
@@ -115,7 +117,7 @@ async function removeActivity(item: Activity) {
               <el-option value="project" label="项目进展" />
               <el-option v-for="kind in kinds" :key="kind" :value="kind" :label="labels[kind]" />
             </el-select>
-            <el-button size="small" type="primary" :disabled="Boolean(form)" @click="openForm()">记录进展</el-button>
+            <el-button size="small" type="primary" :icon="Plus" :disabled="Boolean(form)" @click="openForm()">记录进展</el-button>
           </div>
         </div>
         <ol v-if="visible.length" class="timeline-items">
@@ -170,7 +172,7 @@ async function removeActivity(item: Activity) {
             <h3>关联附件</h3>
             <ul class="attachment-list">
               <li v-for="file in selected.attachments" :key="file.id">
-                <span>{{ file.name }}</span>
+                <FileSummary :file="file" :unavailable="!file.available" />
                 <el-button size="small" :disabled="!file.available" @click="openFile(selected.record_id!, file.id)">打开</el-button>
               </li>
             </ul>
@@ -190,9 +192,9 @@ async function removeActivity(item: Activity) {
 .timeline-workbench { container-type: inline-size; }
 .timeline-layout {
   display: grid;
-  grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   align-items: start;
-  gap: 16px;
+  gap: 13px;
 }
 .timeline-list-panel { container-type: inline-size; }
 .timeline-toolbar { flex-wrap: wrap; }
@@ -200,9 +202,9 @@ async function removeActivity(item: Activity) {
 .timeline-items { list-style: none; padding: 0; }
 .timeline-entry {
   display: grid;
-  grid-template-columns: 76px 16px minmax(0, 1fr);
-  column-gap: 10px;
-  padding-bottom: 12px;
+  grid-template-columns: 76px 14px minmax(0, 1fr);
+  column-gap: 8px;
+  padding-bottom: 10px;
 }
 .timeline-entry:last-child { padding-bottom: 0; }
 .timeline-date {
@@ -211,7 +213,7 @@ async function removeActivity(item: Activity) {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .timeline-marker { position: relative; }
 .timeline-marker::before, .timeline-marker::after {
@@ -220,22 +222,22 @@ async function removeActivity(item: Activity) {
   left: 50%;
   transform: translateX(-50%);
 }
-.timeline-marker::before { top: 0; bottom: -12px; width: 1px; background: var(--stroke); }
+.timeline-marker::before { top: 0; bottom: -10px; width: 1px; background: var(--stroke); }
 .timeline-entry:first-child .timeline-marker::before { top: 20px; }
 .timeline-entry:last-child .timeline-marker::before { bottom: auto; height: 20px; }
 .timeline-entry:only-child .timeline-marker::before { display: none; }
 .timeline-marker::after {
   top: 15px;
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border: 1px solid color-mix(in srgb, var(--timeline-color), var(--ink) 25%);
   border-radius: 50%;
   background: var(--timeline-color);
   box-shadow: 0 0 0 3px var(--surface);
 }
 .timeline-card {
-  --card-bg: color-mix(in srgb, var(--timeline-color) 8%, var(--surface));
-  --card-border: color-mix(in srgb, var(--timeline-color) 30%, var(--surface));
+  --card-bg: color-mix(in srgb, var(--timeline-color) 6%, var(--surface));
+  --card-border: color-mix(in srgb, var(--timeline-color) 26%, var(--surface));
   position: relative;
   display: grid;
   gap: 4px;
@@ -262,8 +264,8 @@ async function removeActivity(item: Activity) {
   transform: rotate(45deg);
 }
 .timeline-card:hover:not(:disabled), .timeline-card[aria-current='true'] {
-  --card-bg: color-mix(in srgb, var(--timeline-color) 13%, var(--surface));
-  --card-border: color-mix(in srgb, var(--timeline-color) 75%, var(--ink));
+  --card-bg: color-mix(in srgb, var(--timeline-color) 11%, var(--surface));
+  --card-border: color-mix(in srgb, var(--timeline-color) 50%, var(--surface));
 }
 .timeline-card:disabled { cursor: default; }
 .timeline-card-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
@@ -292,16 +294,13 @@ async function removeActivity(item: Activity) {
 .timeline-detail-header h3 { font-size: 17px; }
 .timeline-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
 .timeline-detail-actions { padding-top: 12px; border-top: 1px solid var(--stroke); }
-.timeline-attachments li > span { min-width: 0; }
 .timeline-attachments .el-button { flex: none; }
 .timeline-detail-panel .timeline-back { display: none; }
 
-@container (max-width: 730px) {
+@container (max-width: 700px) {
   .timeline-layout { grid-template-columns: minmax(0, 1fr); }
-  .timeline-layout:not(.timeline-detail-open) .timeline-detail-panel,
-  .timeline-detail-open .timeline-list-panel { display: none; }
-  .timeline-detail-open .timeline-detail-panel { position: static; max-height: none; overflow: visible; }
-  .timeline-detail-panel .timeline-back { display: inline-flex; }
+  .timeline-detail-panel { position: static; max-height: none; overflow: visible; }
+  .timeline-detail-open .timeline-back { display: inline-flex; }
 }
 @container (max-width: 350px) {
   .timeline-entry { grid-template-columns: 16px minmax(0, 1fr); row-gap: 4px; }

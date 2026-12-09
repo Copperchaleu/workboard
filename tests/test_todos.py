@@ -153,6 +153,45 @@ class TodoWorkflowTests(unittest.TestCase):
         invalid = self.client.patch("/api" + linked_url, json={"record_id":archive["id"]}, headers=self.headers)
         self.assertEqual(invalid.status_code, 404, invalid.text)
 
+    def test_subtasks_control_parent_completion_and_stay_under_the_parent(self):
+        project = self.api("POST", "/projects", {"title": "测试项目", "request_id": "parent-project"})
+        parent = self.api("POST", "/todos", {"title": "核对材料", "request_id": "parent", "project_id": project["id"],
+                                             "done": True})
+        parent_url = f"/todos/{parent['id']}"
+        details = {"title": "核对签章页", "note": "分项检索词", "parent_id": parent["id"], "request_id": "signature"}
+        first = self.api("POST", "/todos", details)
+        self.assertEqual(self.api("POST", "/todos", details), first)
+        second = self.api("POST", "/todos", {**details, "title": "补齐附件", "note": "", "request_id": "attachments"})
+        self.assertEqual(first["managed_project"]["id"], project["id"])
+        self.assertEqual(self.ids(project_id=project["id"], q="分项检索"), {parent["id"]})
+        current = self.api("GET", parent_url)
+        self.assertEqual(current["subtasks"], [first, second])
+        self.assertFalse(current["done"])
+        blocked = self.client.patch("/api" + parent_url, json={"done": True}, headers=self.headers)
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        nested = self.client.post("/api/todos", json={**details, "parent_id": first["id"], "request_id": "nested"},
+                                  headers=self.headers)
+        self.assertEqual(nested.status_code, 409, nested.text)
+
+        first_url, second_url = f"/todos/{first['id']}", f"/todos/{second['id']}"
+        self.api("PATCH", first_url, {"done": True})
+        self.assertEqual(self.ids(status="open"), {parent["id"]})
+        self.api("PATCH", second_url, {"done": True})
+        self.assertEqual(self.ids(status="done"), {parent["id"]})
+        self.assertIsNone(self.api("GET", f"/projects/{project['id']}")["next_todo"])
+        self.api("PATCH", first_url, {"done": False})
+        self.assertFalse(self.api("GET", parent_url)["done"])
+        self.assertEqual(self.api("GET", f"/projects/{project['id']}")["next_todo"]["id"], parent["id"])
+
+        self.api("DELETE", first_url)
+        self.assertTrue(self.api("GET", parent_url)["done"])
+        self.api("DELETE", parent_url)
+        self.api("DELETE", parent_url)
+        self.assertEqual(self.client.get("/api" + second_url).status_code, 404)
+        replay = self.client.post("/api/todos", json={**details, "title": "补齐附件", "note": "", "request_id": "attachments"},
+                                  headers=self.headers)
+        self.assertEqual(replay.status_code, 410, replay.text)
+
     def test_backup_restores_standalone_and_linked_todos(self):
         record, _ = self.project("litigation")
         expected = [
@@ -174,10 +213,12 @@ class TodoWorkflowTests(unittest.TestCase):
     def test_backup_without_workspace_preserves_independent_todos(self):
         todo = self.api("POST", "/todos", {"title": "首次启动时登记", "request_id": "first-use"})
         self.assertIsNone(self.api("GET", "/settings")["workspace"])
+        subtask = self.api("POST", "/todos", {"title": "确认初次备份", "parent_id": todo["id"], "request_id": "first-check",
+                                              "done": True})
         archive = self.api("POST", "/backup", {})["archive"]
         restored = self.api("POST", "/restore", {"archive": archive, "destination": str(self.base / "独立待办恢复")})
         with TestClient(create_app(Path(restored["state_dir"]), schedule=False), base_url="http://localhost") as client:
-            self.assertEqual(client.get("/api/todos").json(), [todo])
+            self.assertEqual(client.get("/api/todos").json(), [{**todo, "done": True, "subtasks": [subtask]}])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { Plus } from '@element-plus/icons-vue';
 import { api, changed, confirmAction, fail } from './client';
+import StageTag from './StageTag.vue';
 import { collectionRecordLabels, progressPath, type Activity, type MatterKind, type Project } from './types';
 
 const props = defineProps<{ project: Project; kind: MatterKind; entries: Activity[] }>();
@@ -26,13 +28,16 @@ async function remove(item: Activity) {
   <section class="panel stack" :aria-label="title">
     <div class="panel-title">
       <h2>{{ title }}</h2>
-      <el-button type="primary" @click="emit('record')">{{ kind === 'collection' ? collectionRecordLabels.createAction : '记进展' }}</el-button>
+      <el-button type="primary" :icon="Plus" @click="emit('record')">{{ kind === 'collection' ? collectionRecordLabels.createAction : '记进展' }}</el-button>
     </div>
     <ol v-if="entries.length" class="activity-list">
       <li v-for="item in entries" :key="item.id">
         <time :datetime="item.date || undefined">{{ item.date || '日期待补' }}</time>
         <div>
-          <el-tag v-if="item.category" size="small" effect="plain" type="info">{{ item.category }}</el-tag>
+          <div v-if="item.stage || item.category" class="actions">
+            <StageTag v-if="item.stage" :stage="item.stage" />
+            <el-tag v-if="item.category" size="small" effect="plain" type="info">{{ item.category }}</el-tag>
+          </div>
           <p v-if="kind === 'litigation' && item.record_id" class="muted wrap-text">{{ [item.title, caseNumbers.get(item.record_id)].filter(Boolean).join(' · ') }}</p>
           <p v-if="item.note" class="wrap-text">{{ item.note }}</p>
           <p v-if="item.promise_date" class="muted">承诺付款 {{ item.promise_date }}</p>

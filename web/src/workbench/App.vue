@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
-import { ArrowRight, Collection, Document, Files, FolderOpened, Menu, Memo, Money, Setting, Suitcase, Tickets, User } from '@element-plus/icons-vue';
+import { ArrowRight, Collection, Document, Files, FolderOpened, Menu, Memo, Money, OfficeBuilding, Setting, Suitcase, Tickets, User } from '@element-plus/icons-vue';
 import { changed, loadSettings, messageOf, refreshProjects, settings } from './client';
 import { kinds, labels, type Kind, type Page, type Tab } from './types';
 import AccountsPage from './AccountsPage.vue';
@@ -11,8 +11,9 @@ import ProjectScreen from './ProjectScreen.vue';
 import SettingsPage from './SettingsPage.vue';
 import TodoScreen from './TodoScreen.vue';
 
-const defaultPages:Page[] = ['todos','projects',...kinds,'accounts'];
-const menuIcons = {todos:Tickets,projects:FolderOpened,contract:Document,archive:Files,collection:Money,litigation:Suitcase,accounts:User,settings:Setting};
+const RegistryPage = defineAsyncComponent(() => import('./RegistryPage.vue'));
+const defaultPages:Page[] = ['todos','projects',...kinds,'accounts','registry'];
+const menuIcons = {todos:Tickets,projects:FolderOpened,contract:Document,archive:Files,collection:Money,litigation:Suitcase,accounts:User,registry:OfficeBuilding,settings:Setting};
 const nav = computed(() => [...new Set([...(settings.value?.navigation_order.filter(item => defaultPages.includes(item)) ?? []),...defaultPages])]);
 const hash = ref(location.hash.slice(1));
 const initial = ref(true);
@@ -75,9 +76,7 @@ onBeforeUnmount(() => {
       <header class="topbar">
         <el-button class="mobile-menu-button" :icon="Menu" aria-label="打开导航" @click="mobileOpen=true" />
         <div class="topbar-location"><a href="#todos">工作台</a><el-icon><ArrowRight /></el-icon><span>{{ labels[active] }}</span></div>
-        <div class="topbar-actions">
-          <a v-if="active !== 'todos'" class="topbar-note" href="#todos?note=1"><el-icon><Memo /></el-icon>记一条</a>
-        </div>
+        <el-button v-if="active !== 'todos'" tag="a" class="topbar-note" href="#todos?note=1" size="small" :icon="Memo">记一条</el-button>
       </header>
       <main class="main-content" id="workbench-main" v-loading="initial">
         <section v-if="error" class="page stack"><el-alert :title="error" type="error" :closable="false" show-icon /><div><el-button @click="initialize">重试</el-button></div></section>
@@ -87,6 +86,7 @@ onBeforeUnmount(() => {
           <LegacyScreen v-else-if="isKind(route.page) && route.id" :key="`${route.page}-${route.id}`" :kind="route.page" :id="route.id" />
           <ListScreen v-else-if="isList" :key="route.page" :page="route.page as 'projects' | Kind" />
           <article v-else-if="route.page === 'accounts'" class="page"><header class="page-heading"><h1>工作账号</h1></header><AccountsPage /></article>
+          <RegistryPage v-else-if="route.page === 'registry'" />
           <article v-else-if="route.page === 'settings'" class="page"><header class="page-heading"><h1>工作台设置</h1></header><SettingsPage /></article>
           <TodoScreen v-else :project-id="route.projectId" :record-id="route.recordId" :jump-to-notes="route.note" />
         </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { EditPen, Operation, Plus } from '@element-plus/icons-vue';
 import { ElCard } from 'element-plus';
 import { api, changed, confirmAction, fail, revision } from './client';
 import { collectionRecordLabels, editableProgress, labels, projectContactFields, projectHref, projectInstitutionFields, projectPriorityTypes, recordTitle, type Activity, type MatterKind, type Page, type Project, type ProjectDetail, type RecordItem, type Tab } from './types';
@@ -12,6 +13,7 @@ import ProjectTimeline from './ProjectTimeline.vue';
 import RecordEditor from './RecordEditor.vue';
 import RecordPane from './RecordPane.vue';
 import StageEditor from './StageEditor.vue';
+import StageTag from './StageTag.vue';
 
 const props = defineProps<{id:number; tab:Tab; from:Page; recordId?:number; action?:string; fileQuery?:string}>();
 const project = ref<ProjectDetail>();
@@ -98,31 +100,28 @@ async function setArchive(archived:boolean) {
     <a class="back-link" :href="`#${from}`">‹ 返回{{ labels[from] }}</a>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-if="project && project.id === id">
-      <div class="page-heading project-heading">
-        <h1>{{ project.title }}</h1>
-        <el-tag class="project-stage-tag" :type="project.current_stage ? 'primary' : 'info'" effect="light" round>
-          {{ project.current_stage?.name || '待设置' }}
-        </el-tag>
-      </div>
+      <header class="page-heading project-heading">
+        <div class="project-title-line"><h1>{{ project.title }}</h1><StageTag :stage="project.current_stage" size="default" fallback="待设置" /></div>
+        <el-button :icon="Operation" @click="stageOpen=true">调整阶段</el-button>
+      </header>
       <section aria-labelledby="project-info-heading">
         <ElCard class="project-info-card" shadow="never">
           <template #header>
             <div class="panel-title">
               <h2 id="project-info-heading">项目信息</h2>
-              <el-button size="small" @click="editOpen=true">编辑项目</el-button>
+              <div class="actions">
+                <el-tag v-if="project.priority" size="small" effect="light" :type="projectPriorityTypes[project.priority]">{{ project.priority }}</el-tag>
+                <el-button size="small" :icon="EditPen" @click="editOpen=true">编辑项目</el-button>
+              </div>
             </div>
           </template>
           <dl class="project-info-fields" aria-label="项目资料">
             <div><dt>所属主体</dt><dd>{{ project.subject || '—' }}</dd></div>
             <div><dt>项目编号</dt><dd>{{ project.project_number || '—' }}</dd></div>
-            <div><dt>合同金额</dt><dd>{{ project.contract_amount ? project.contract_amount + ' 万元' : '—' }}</dd></div>
-            <div><dt>回款金额</dt><dd>{{ project.received_amount ? project.received_amount + ' 万元' : '—' }}</dd></div>
+            <div><dt>合同金额</dt><dd class="project-amount numeric">{{ project.contract_amount ? project.contract_amount + ' 万元' : '—' }}</dd></div>
+            <div><dt>回款金额</dt><dd class="project-amount numeric">{{ project.received_amount ? project.received_amount + ' 万元' : '—' }}</dd></div>
             <div><dt>{{ liaison.label }}</dt><dd>{{ project[liaison.key] || '—' }}</dd></div>
             <div><dt>{{ liaisonContact.label }}</dt><dd class="wrap-text">{{ project[liaisonContact.key] || '—' }}</dd></div>
-            <div><dt>优先级</dt><dd>
-              <el-tag v-if="project.priority" size="small" effect="light" :type="projectPriorityTypes[project.priority]">{{ project.priority }}</el-tag>
-              <template v-else>—</template>
-            </dd></div>
           </dl>
           <dl class="project-contact-fields" aria-label="联系方式">
             <div v-for="{key,label} in contactFields" :key="key">
@@ -134,9 +133,7 @@ async function setArchive(archived:boolean) {
           </dl>
         </ElCard>
       </section>
-      <section class="panel overview-strip">
-        <div><div class="summary-label">当前阶段</div><p class="summary-value wrap-text">{{ project.current_stage?.name || '待设置' }}</p>
-          <el-button link type="primary" @click="stageOpen=true">调整阶段</el-button></div>
+      <section class="panel overview-strip" aria-label="项目进度摘要">
         <div><div class="summary-label">最近进展</div><p class="summary-value clamp">{{ project.latest_activity?.note || project.latest_activity?.title || project.latest_milestone?.title || '暂无进展' }}</p>
           <time class="muted">{{ project.latest_activity?.date || project.latest_milestone?.date || '—' }}</time></div>
         <div><div class="summary-label">下一步</div><p class="summary-value clamp">{{ project.next_todo?.title || (project.next_hearing ? '开庭或仲裁' : '暂无安排') }}</p>
@@ -180,7 +177,7 @@ async function setArchive(archived:boolean) {
         </section>
         <section class="panel stack">
           <div class="panel-title"><h2>{{ tab === 'archive' ? '项目档案' : '项目合同' }}</h2>
-            <el-button type="primary" @click="newRecord(tab)">{{ tab === 'archive' ? '新增档案' : '新增合同' }}</el-button></div>
+            <el-button type="primary" :icon="Plus" @click="newRecord(tab)">{{ tab === 'archive' ? '新增档案' : '新增合同' }}</el-button></div>
           <nav v-if="records.length > 1" class="record-switch" aria-label="选择业务记录">
             <a v-for="row in records" :key="row.id" :href="href(row.kind,row.id)" :aria-current="selected?.id === row.id ? 'page' : undefined">{{ recordTitle(row) }}<span v-if="row.contract_number"> · {{ row.contract_number }}</span></a>
           </nav>
@@ -201,38 +198,21 @@ async function setArchive(archived:boolean) {
 </template>
 
 <style scoped>
-.project-heading {
-  justify-content: flex-start;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-.project-heading h1 { min-width: 0; }
-.project-stage-tag {
-  max-width: 100%;
-  min-height: 24px;
-  height: auto;
-  padding-block: 3px;
-  line-height: 1.4;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+.project-title-line { display:flex; align-items:center; flex-wrap:wrap; gap:7px 11px; min-width:0; }
+.project-heading h1 { min-width:0; }
 .project-info-card {
   --el-card-padding: 14px;
   --el-card-border-radius: 12px;
   --el-card-border-color: var(--stroke);
+  box-shadow: var(--panel-shadow);
 }
 .project-info-card :deep(.el-card__header) { padding-block: 11px; }
+.project-info-card :deep(.el-card__body) { padding-block: 9px; }
 .project-info-fields, .project-contact-fields {
-  display: grid;
-  align-items: start;
-  gap: 8px 14px;
-}
-.project-info-fields {
-  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.65fr) minmax(0, 1fr);
-}
-.project-contact-fields {
-  grid-template-columns: repeat(2, minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.45fr));
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:6px 16px;
 }
 .project-contact-fields, .project-note-field {
   margin-top: 9px;
@@ -244,25 +224,25 @@ async function setArchive(archived:boolean) {
   align-items: baseline;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 .project-info-card dt {
   color: var(--subtle);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   flex: none;
   white-space: nowrap;
 }
 .project-info-card dd {
   min-width: 0;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
+.project-amount { color:var(--teal); font-weight:680; }
 
-@media (max-width: 1160px) {
-  .project-info-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .project-contact-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 @media (max-width: 690px) {
   .project-info-fields, .project-contact-fields {
+    display:grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .project-info-fields > div, .project-contact-fields > div { display: block; }

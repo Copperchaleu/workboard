@@ -2,11 +2,11 @@ export const kinds = ['contract', 'archive', 'collection', 'litigation'] as cons
 export type Kind = typeof kinds[number];
 export type MatterKind = 'collection' | 'litigation';
 export type MatterStatus = 'active' | 'closed' | 'transferred';
-export type Page = 'todos' | 'projects' | Kind | 'accounts' | 'settings';
+export type Page = 'todos' | 'projects' | Kind | 'accounts' | 'registry' | 'settings';
 export type Tab = 'overview' | Kind;
 export const labels: Record<Page, string> = {
   todos: '我的待办', projects: '项目管理', contract: '合同审核', archive: '档案库',
-  collection: '法务催款', litigation: '诉讼仲裁', accounts: '工作账号', settings: '工作台设置',
+  collection: '法务催款', litigation: '诉讼仲裁', accounts: '工作账号', registry: '工商管理', settings: '工作台设置',
 };
 export const collectionRecordLabels = {
   title: '法催记录',
@@ -72,6 +72,7 @@ export interface Todo {
   id: number; title: string; note: string; due_date: string | null; done: boolean;
   record_id: number | null; project_id?: number | null; project?: RecordItem | null;
   managed_project?: {id:number; title:string; subject:string; company:string} | null;
+  parent_id?: number; subtasks?: Todo[];
 }
 export interface Project extends Record<(typeof projectContactFields | typeof projectInstitutionFields)[number]['key'], string> {
   id: number; title: string; subject: string; company: string; project_number: string; note: string;
@@ -97,6 +98,8 @@ export interface Settings {
 }
 
 export const recordTitle = (record: Partial<RecordItem>) => record.title || record.contract_type || record.contract_number || '未命名记录';
+export const projectOptionLabel = (project: Pick<Project, 'title' | 'project_number' | 'company'>) =>
+  [project.title, project.project_number, project.company].filter(Boolean).join(' · ');
 export const projectHref = (id: number, tab: Tab = 'overview', from: Page = 'projects', recordId?: number) =>
   `#projects/${id}/${tab}?from=${from}${recordId ? '&record=' + recordId : ''}`;
 

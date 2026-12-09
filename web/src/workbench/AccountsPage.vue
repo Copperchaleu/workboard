@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { Plus, Search, Setting } from '@element-plus/icons-vue';
 import {
   accountRoot, assignedOption, channelLabels, optionKinds, optionLabels, secretLabels, statuses, websiteHref,
   type AccountsData, type AccountPath, type AccountStatus, type OptionKind, type SecretField, type WorkAccount,
@@ -170,14 +171,14 @@ async function remove() {
     <header class="panel-title">
       <h2>账号列表</h2>
       <div class="actions">
-        <el-button :disabled="!data" @click="optionsOpen = true">选项管理</el-button>
-        <el-button type="primary" :disabled="!data" @click="edit()">新增账号</el-button>
+        <el-button :icon="Setting" :disabled="!data" @click="optionsOpen = true">选项管理</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="!data" @click="edit()">新增账号</el-button>
       </div>
     </header>
     <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon />
     <div v-if="error"><el-button link @click="load">重新读取</el-button></div>
     <div class="account-filters">
-      <el-input v-model="filters.q" aria-label="搜索工作账号" placeholder="搜索事项、用途或联系人" clearable />
+      <el-input v-model="filters.q" :prefix-icon="Search" aria-label="搜索工作账号" placeholder="搜索事项、用途或联系人" clearable />
       <el-select v-for="kind in optionKinds" :key="kind" :model-value="filters[kind]" clearable
         :aria-label="'按' + optionLabels[kind] + '筛选'" :placeholder="'全部' + optionLabels[kind]" @update:model-value="filter(kind,$event)">
         <el-option value="none" :label="'未指定' + optionLabels[kind]" />
@@ -326,13 +327,14 @@ async function remove() {
 </template>
 
 <style scoped>
-.account-filters { display: grid; grid-template-columns: minmax(180px,2fr) repeat(4,minmax(108px,1fr)) auto; gap: 9px; align-items: center; }
+.account-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.account-filters > .el-input { flex: 2 1 210px; min-width: 0; }
+.account-filters > .el-select { flex: 1 1 114px; min-width: 0; }
 .account-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 12px 18px; margin: 0; }
 .account-fields dt { color: var(--el-text-color-secondary); font-size: .875rem; }
 .account-fields dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .account-fields dd a { margin-right: 8px; }
 .account-path-form { margin: 12px 0; }
 h4 { margin: 0 0 10px; }
-@media (max-width: 850px) { .account-filters { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@media (max-width: 480px) { .account-filters { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 480px) { .account-filters > .el-input { flex-basis: 100%; } }
 </style>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { FolderOpened, Refresh, Search, Upload } from '@element-plus/icons-vue';
+import FileSummary from './FileSummary.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import { droppedAttachments, selectedFiles, type Attachment } from '../attachments';
 import { api, changed, confirmAction, fail, newKey, openFile, revision, today, upload } from './client';
@@ -188,18 +190,20 @@ async function deleteEvent(eventId:number) {
       </section>
       <section class="stack">
         <div class="panel-title"><h3>本地文件</h3><div class="actions">
-          <el-button size="small" :disabled="!record.available" @click="openFile(recordId)">打开文件夹</el-button>
+          <el-button size="small" :icon="FolderOpened" :disabled="!record.available" @click="openFile(recordId)">打开文件夹</el-button>
           <el-button size="small" @click="relocatePath=record.path || ''; relocateOpen=true">重新定位</el-button>
-          <el-button size="small" @click="refresh()">刷新文件</el-button>
+          <el-button size="small" :icon="Refresh" @click="refresh()">刷新文件</el-button>
         </div></div>
         <div v-if="record.path" class="file-path">{{ record.path }}</div>
         <el-alert v-if="record.issue" :title="record.issue" type="warning" :closable="false" />
         <div v-if="!historicalCase" class="drop-zone" @dragover.prevent @drop.prevent.stop="drop">
-          <label class="file-choice" :class="{disabled:busy || !record.available}">选择文件<input type="file" multiple :disabled="busy || !record.available" @change="choose" /></label>
+          <label class="file-choice" :class="{disabled:busy || !record.available}"><el-icon aria-hidden="true"><Upload /></el-icon>选择文件<input type="file" multiple :disabled="busy || !record.available" @change="choose" /></label>
           <span class="muted">或将文件、文件夹拖到此处</span>
         </div>
-        <TextField v-if="record.files?.length" v-model="fileQuery" label="搜索文件" placeholder="在此目录搜索文件" :choices="record.files.map(file => file.name)" />
-        <ul v-if="files.length" class="line-list"><li v-for="file in files" :key="file.id"><span>{{ file.relative_path }}</span>
+        <TextField v-if="record.files?.length" v-model="fileQuery" label="搜索文件" placeholder="在此目录搜索文件" :choices="record.files.map(file => file.name)">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </TextField>
+        <ul v-if="files.length" class="line-list"><li v-for="file in files" :key="file.id"><FileSummary :file="file" :unavailable="!file.available" />
           <el-button link type="primary" :disabled="!file.available" @click="openFile(recordId,file.id)">打开</el-button></li></ul>
         <p v-else class="muted">{{ fileQuery ? '没有匹配文件' : '目录内暂无文件' }}</p>
       </section>

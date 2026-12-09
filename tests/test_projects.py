@@ -359,6 +359,55 @@ class ProjectWorkflow(unittest.TestCase):
         self.assertEqual(response.status_code, 400, response.text)
         self.assertEqual(self.detail(project)["timeline"], result["timeline"])
 
+    def test_gantt_reuses_stage_history_and_earliest_visible_actual_date(self):
+        project = self.project("gantt-dated")
+        blank = self.project("gantt-empty")
+        deleted = self.project("gantt-deleted")
+        path = f"/projects/{project['id']}"
+        review = self.detail(project)["current_stage"]
+        court = {"id": "custom", "name": "争议评估", "color": "#6B21A8"}
+        self.call("PUT", path + "/stages", {"stages": [review, court], "current_stage_id": court["id"]})
+        renamed = {**court, "name": "争议跟进", "color": "#991B1B"}
+        self.call("PUT", path + "/stages", {"stages": [review, renamed]})
+        first = self.call("POST", path + "/notes", {
+            "event_date": "2025-03-01", "note": "原合同反馈", "stage_id": review["id"], "request_id": "gantt-activity",
+        })
+        same_day = self.call("POST", path + "/notes", {
+            "event_date": "2025-03-01", "note": "安排评估会议", "stage_id": court["id"], "request_id": "gantt-same-day",
+        })
+        second = self.call("POST", path + "/notes", {
+            "event_date": "2025-03-05", "note": "更新评估意见", "stage_id": court["id"], "request_id": "gantt-later-activity",
+        })
+        removed = self.call("POST", path + "/notes", {
+            "event_date": "2025-02-01", "note": "应移除的记录", "stage_id": review["id"], "request_id": "gantt-removed-note",
+        })
+        self.call("DELETE", path + f"/notes/{removed['note_id']}")
+        self.call("POST", path + "/finance/receipts", {"received_date": "2025-01-01", "amount": "2", "request_id": "gantt-hidden"})
+        receipt = next(activity for activity in self.detail(project)["timeline"] if activity["type"] == "receipt")
+        self.call("DELETE", path + "/timeline/receipt/" + receipt["id"].split(":")[1])
+        self.call("POST", f"/projects/{blank['id']}/notes", {
+            "event_date": "2099-03-01", "note": "未来日期", "request_id": "gantt-future",
+        })
+        self.call("DELETE", f"/projects/{deleted['id']}")
+
+        result = self.call("GET", "/projects/gantt")
+        items = {item["project_id"]: item for item in result["items"]}
+        self.assertEqual(set(items), {project["id"], blank["id"]})
+        dated = items[project["id"]]
+        self.assertEqual(dated["first_activity_date"], "2025-03-01")
+        self.assertEqual([(change["date"], change["stage"]) for change in dated["stage_changes"]], [
+            (result["as_of"], {**court, "color": renamed["color"]}), (result["as_of"], renamed),
+        ])
+        self.assertEqual(dated["stage_changes"][0]["from_stage"], review)
+        self.assertEqual(dated["activities"], [
+            {"id": first["id"], "date": "2025-03-01", "stage": review, "label": "原合同反馈", "added_order": first["added_order"]},
+            {"id": same_day["id"], "date": "2025-03-01", "stage": renamed, "label": "安排评估会议", "added_order": same_day["added_order"]},
+            {"id": second["id"], "date": "2025-03-05", "stage": renamed, "label": "更新评估意见", "added_order": second["added_order"]},
+        ])
+        self.assertEqual(items[blank["id"]], {
+            "project_id": blank["id"], "first_activity_date": None, "stage_changes": [], "activities": [],
+        })
+
     def test_stage_color_and_progress_snapshot_survive_recolor_removal_and_restart(self):
         project = self.project("colored-stage")
         url = f"/projects/{project['id']}"
@@ -635,6 +684,34 @@ class ProjectWorkflow(unittest.TestCase):
         self.assertIsNone(self.detail(project)["next_collection_promise_date"])
         self.call("DELETE", note_endpoint)
         self.assertIsNone(self.detail(project)["latest_collection_activity"])
+
+    def test_business_node_choices_reuse_saved_progress_by_kind_after_restart(self):
+        first = self.project("first-node")
+        second = self.project("second-node")
+        collection = "/projects/progress-categories?kind=collection"
+        litigation = "/projects/progress-categories?kind=litigation"
+        self.assertEqual(self.call("GET", collection), [])
+
+        record = self.ledger("collection", "legacy-node", project_id=first["id"])
+        self.call("POST", f"/records/{record['id']}/events", {
+            "event_date": "2025-06-01", "request_id": "legacy-event", "category": " 历史来函 ",
+        })
+
+        def add_note(project, key, kind, category):
+            return self.call("POST", f"/projects/{project['id']}/notes", {
+                "request_id": key, "record_kind": kind, "stage_id": kind, "event_date": "2025-03-03",
+                "note": "自定义节点测试", "category": category,
+            })
+
+        add_note(first, "legacy-duplicate", "collection", "历史来函")
+        add_note(second, "new-litigation-node", "litigation", "庭前阅卷")
+        saved = add_note(second, "new-collection-node", "collection", " 分期方案确认 ")
+        self.assertEqual(saved["category"], "分期方案确认")
+        self.assertEqual(self.call("GET", collection), ["分期方案确认", "历史来函"])
+
+        self.client = self.connect(self.root / "state")
+        self.assertEqual(self.call("GET", collection), ["分期方案确认", "历史来函"])
+        self.assertEqual(self.call("GET", litigation), ["庭前阅卷"])
 
     def test_litigation_progress_is_visible_across_project_views_without_registering_a_case(self):
         self.client = self.connect(self.root / "no-workspace")

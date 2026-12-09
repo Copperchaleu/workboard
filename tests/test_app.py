@@ -31,11 +31,11 @@ class LocalWorkflow(unittest.TestCase):
         return response.json()
 
     def test_navigation_order_uses_one_setting_and_survives_restart_and_restore(self):
-        defaults = ["todos", "projects", "contract", "archive", "collection", "litigation", "accounts"]
+        defaults = ["todos", "projects", "contract", "archive", "collection", "litigation", "accounts", "registry"]
         url = "/api/settings/navigation"
         original = self.client.get("/api/settings").json()
         self.assertEqual(original["navigation_order"], defaults)
-        custom = {"navigation_order": ["litigation", "archive", "accounts", "contract", "projects", "todos", "collection"]}
+        custom = {"navigation_order": ["litigation", "archive", "accounts", "registry", "contract", "projects", "todos", "collection"]}
         self.assertEqual(self.client.put(url, json=custom).status_code, 403)
         saved = self.client.put(url, json=custom, headers=self.headers)
         self.assertEqual((saved.status_code, saved.json()), (200, custom))
@@ -66,8 +66,9 @@ class LocalWorkflow(unittest.TestCase):
     def test_legacy_navigation_adds_new_entries_without_reordering_existing_ones(self):
         prior = ["archive", "todos", "litigation", "contract", "collection"]
         variants = (
-            (prior, [*prior, "projects", "accounts"]),
-            (["accounts", *prior], ["accounts", *prior, "projects"]),
+            (prior, [*prior, "projects", "accounts", "registry"]),
+            (["accounts", *prior], ["accounts", *prior, "projects", "registry"]),
+            (["accounts", "projects", *prior], ["accounts", "projects", *prior, "registry"]),
         )
         with closing(sqlite3.connect(self.base / "state" / "workboard.sqlite3")) as db:
             for saved, expected in variants:

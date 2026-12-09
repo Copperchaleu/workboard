@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
+import { FolderOpened, Refresh, Search, Upload } from '@element-plus/icons-vue';
 import { droppedAttachments, selectedFiles, type Attachment } from '../attachments';
 import { api, messageOf, openFile, prepareProjectFiles, projectFilesPath, revision, settings, upload } from './client';
 import type { FileItem, MatterKind } from './types';
+import FileSummary from './FileSummary.vue';
 
 interface ProjectFolder {
   record_id: number;
@@ -164,9 +166,9 @@ async function relocate() {
     <div class="panel-title">
       <h2>本地文件</h2>
       <div class="actions">
-        <el-button size="small" :loading="busy === 'open'" :disabled="!canUsePrimary || Boolean(busy)" @click="usePrimary()">打开文件夹</el-button>
+        <el-button size="small" :icon="FolderOpened" :loading="busy === 'open'" :disabled="!canUsePrimary || Boolean(busy)" @click="usePrimary()">打开文件夹</el-button>
         <el-button size="small" :disabled="!primary || Boolean(busy)" @click="primary && beginRelocate(primary)">重新定位</el-button>
-        <el-button size="small" :loading="loading" :disabled="Boolean(busy)" @click="refresh()">刷新文件</el-button>
+        <el-button size="small" :icon="Refresh" :loading="loading" :disabled="Boolean(busy)" @click="refresh()">刷新文件</el-button>
       </div>
     </div>
 
@@ -180,12 +182,12 @@ async function relocate() {
 
     <div class="drop-zone" @dragover.prevent @drop.prevent.stop="drop">
       <label class="file-choice" :class="{ disabled: !canUsePrimary || busy }">
-        选择文件<input type="file" multiple :disabled="!canUsePrimary || Boolean(busy)" @change="choose" />
+        <el-icon aria-hidden="true"><Upload /></el-icon>选择文件<input type="file" multiple :disabled="!canUsePrimary || Boolean(busy)" @change="choose" />
       </label>
       <span v-if="busy === 'import'" class="muted" role="status">正在导入文件…</span>
       <span v-else-if="canUsePrimary" class="muted">或将文件、文件夹拖到此处</span>
     </div>
-    <el-input v-if="hasFiles || query" v-model="query" aria-label="搜索文件" placeholder="搜索文件名" clearable class="field-control" />
+    <el-input v-if="hasFiles || query" v-model="query" :prefix-icon="Search" aria-label="搜索文件" placeholder="搜索文件名" clearable class="field-control" />
 
     <div v-if="groups.length" class="project-folders">
       <div v-for="{ folder, files } in groups" :key="folder.record_id" class="project-folder">
@@ -201,10 +203,7 @@ async function relocate() {
           :title="folder.issue || '文件夹暂不可访问，请检查磁盘连接或重新定位。'" type="warning" :closable="false" />
         <ul v-if="files.length" class="line-list">
           <li v-for="file in files" :key="file.id">
-            <div class="project-file-name">
-              {{ file.relative_path }}
-              <p v-if="!file.available && folder.available" class="muted">文件暂不可访问</p>
-            </div>
+            <FileSummary :file="file" :unavailable="!file.available && folder.available" />
             <el-button link type="primary" :disabled="!file.available || !folder.available"
               :aria-label="`打开 ${file.relative_path}${folders.length > 1 ? ' · ' + folder.path : ''}`" @click="openFile(folder.record_id, file.id)">打开</el-button>
           </li>
@@ -235,5 +234,4 @@ async function relocate() {
 .project-folder + .project-folder { border-top: 1px solid var(--stroke); padding-top: 10px; }
 .project-folder-title { flex-wrap: wrap; }
 .project-folder-title .file-path { flex: 1 1 15rem; min-width: 0; }
-.project-file-name { min-width: 0; overflow-wrap: anywhere; }
 </style>

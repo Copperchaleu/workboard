@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { EditPen, FolderOpened, Plus } from '@element-plus/icons-vue';
 import { api, loadSettings, messageOf, settings } from './client';
 import StageEditor from './StageEditor.vue';
-import { kinds, labels, type Page } from './types';
+import StageTag from './StageTag.vue';
+import { kinds, labels, type Page, type Stage } from './types';
 
 const tab = ref('workspace');
 const workspace = ref('');
@@ -15,6 +17,10 @@ const destination = ref('');
 const navigation = ref<Page[]>([]);
 const restoring = ref(false);
 const stages = ref(false);
+const stageTemplate = ref<Stage[]>([]);
+const stageLoading = ref(false);
+const stageError = ref('');
+const stageRevision = ref(0);
 const busy = ref('');
 const error = ref('');
 const success = ref('');
@@ -27,10 +33,25 @@ function sync() {
   backupTime.value = current.backup_time;
   keep.value = current.backup_keep;
   navigation.value = [...(current.navigation_order?.length
-    ? current.navigation_order : ['todos', 'projects', ...kinds, 'accounts'] as Page[])];
+    ? current.navigation_order : ['todos', 'projects', ...kinds, 'accounts', 'registry'] as Page[])];
 }
 watch(() => Boolean(settings.value), ready => { if (ready) sync(); }, {immediate:true});
 watch(tab, () => { error.value = ''; success.value = ''; });
+watch([tab,stageRevision], async ([page], _old, onCleanup) => {
+  if (page !== 'stages') return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  stageLoading.value = true;
+  stageError.value = '';
+  try {
+    const items = await api<Stage[]>('/projects/stage-template', {signal:controller.signal});
+    if (!controller.signal.aborted) stageTemplate.value = items;
+  } catch (reason) {
+    if (!controller.signal.aborted) stageError.value = messageOf(reason);
+  } finally {
+    if (!controller.signal.aborted) stageLoading.value = false;
+  }
+});
 const backupDirty = computed(() => backupDir.value.trim() !== settings.value?.backup_dir
   || backupTime.value !== settings.value?.backup_time || keep.value !== settings.value?.backup_keep);
 const navigationDirty = computed(() => navigation.value.join() !== settings.value?.navigation_order?.join());
@@ -116,17 +137,19 @@ function saveNavigation() {
     <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon />
     <el-alert v-if="success" type="success" :title="success" :closable="false" show-icon />
     <p v-if="busy" role="status" class="muted">{{ busy }}中…</p>
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" class="settings-tabs">
       <el-tab-pane name="workspace" label="工作目录">
         <el-form label-position="top" @submit.prevent="saveWorkspace">
           <el-form-item label="本机工作目录">
             <div class="settings-path">
               <el-input v-model="workspace" placeholder="输入本机绝对路径" aria-label="本机工作目录" :disabled="!!busy" />
-              <el-button :disabled="!!busy" @click="pick(path => workspace = path)">选择目录</el-button>
+              <el-button :icon="FolderOpened" :disabled="!!busy" @click="pick(path => workspace = path)">选择目录</el-button>
             </div>
           </el-form-item>
-          <p class="muted">原件按合同审核、档案库、法务催款和诉讼仲裁分别存放。</p>
-          <el-button type="primary" native-type="submit" :disabled="!!busy || !workspace.trim()">保存工作目录</el-button>
+          <div class="actions">
+            <el-button type="primary" native-type="submit" :disabled="!!busy || !workspace.trim()">保存工作目录</el-button>
+            <span class="muted">原件按合同审核、档案库、法务催款和诉讼仲裁分别存放。</span>
+          </div>
         </el-form>
       </el-tab-pane>
 
@@ -135,7 +158,7 @@ function saveNavigation() {
           <el-form-item label="主体名称">
             <div class="settings-path">
               <el-input v-model="subject" maxlength="80" placeholder="输入业务主体名称" aria-label="主体名称" :disabled="!!busy" />
-              <el-button type="primary" native-type="submit" :disabled="!!busy || !subject.trim()">新增主体</el-button>
+              <el-button type="primary" :icon="Plus" native-type="submit" :disabled="!!busy || !subject.trim()">新增主体</el-button>
             </div>
           </el-form-item>
         </el-form>
@@ -192,7 +215,17 @@ function saveNavigation() {
       </el-tab-pane>
 
       <el-tab-pane name="stages" label="生命周期">
-        <el-button @click="stages = true">编辑默认阶段模板</el-button>
+        <section class="stack">
+          <div class="panel-title"><h2>默认生命周期模板</h2>
+            <el-button type="primary" :icon="EditPen" @click="stages = true">编辑默认阶段模板</el-button>
+          </div>
+          <el-alert v-if="stageError" :title="stageError" type="error" :closable="false" show-icon />
+          <div v-if="stageError"><el-button size="small" @click="stageRevision++">重新读取</el-button></div>
+          <el-skeleton v-else-if="stageLoading && !stageTemplate.length" :rows="3" animated />
+          <ol v-else class="line-list settings-stages" aria-label="默认项目阶段" v-loading="stageLoading">
+            <li v-for="stage in stageTemplate" :key="stage.id"><StageTag :stage="stage" /><span v-if="stage.color" class="file-path">{{ stage.color }}</span></li>
+          </ol>
+        </section>
       </el-tab-pane>
 
       <el-tab-pane name="navigation" label="导航顺序">
@@ -208,14 +241,16 @@ function saveNavigation() {
         <el-button type="primary" :disabled="!!busy || !navigationDirty" @click="saveNavigation">保存导航顺序</el-button>
       </el-tab-pane>
     </el-tabs>
-    <StageEditor v-model="stages" />
+    <StageEditor v-model="stages" @saved="stageRevision++" />
   </section>
 </template>
 
 <style scoped>
-.settings-path { display: flex; gap: 8px; width: 100%; }
+.settings-tabs { min-width: 0; --el-tabs-header-height: 42px; }
+.settings-path { display: flex; gap: 8px; width: 100%; min-width: 0; }
+.settings-path .el-input { min-width: 0; }
 .settings-path .el-button { flex: none; }
-.settings-nav { max-width: 480px; margin: 0 0 14px; padding-left: 26px; }
-.settings-nav li { padding: 7px 0; }
-.settings-nav .actions { display: inline-flex; margin-left: 12px; }
+.settings-nav { max-width: 560px; margin: 0 0 14px; padding: 0; list-style: none; }
+.settings-nav li { display: flex; justify-content: space-between; align-items:center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--stroke); }
+.settings-stages { max-width: 630px; }
 </style>

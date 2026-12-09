@@ -7,15 +7,16 @@ FIELDS = ("title", "note", "due_date", "done", "record_id", "project_id")
 PROJECT_SEARCH_FIELDS = ("title", "subject", "contract_number", "company")
 PROJECT_FIELDS = ("id", "kind", *PROJECT_SEARCH_FIELDS)
 PROJECT_PAGE_SIZE = 12
-SELECT_TODOS = """SELECT t.id,t.title,t.note,t.due_date,t.done,
+SELECT_TODOS = """SELECT t.id,t.title,t.note,t.due_date,t.done,t.parent_id,
     r.id AS project_id,r.kind AS project_kind,r.title AS project_title,r.subject AS project_subject,
     r.contract_number AS project_contract_number,r.company AS project_company,
     p.id AS managed_project_id,p.title AS managed_project_title,
     p.subject AS managed_project_subject,p.company AS managed_project_company
     FROM todos AS t
-    LEFT JOIN records AS r ON r.id=t.record_id
-    LEFT JOIN project_record_links AS l ON l.record_id=t.record_id
-    LEFT JOIN projects AS p ON p.id=COALESCE(t.project_id,l.project_id) AND p.deleted_at IS NULL"""
+    LEFT JOIN todos AS parent ON parent.id=t.parent_id
+    LEFT JOIN records AS r ON r.id=COALESCE(parent.record_id,t.record_id)
+    LEFT JOIN project_record_links AS l ON l.record_id=r.id
+    LEFT JOIN projects AS p ON p.id=COALESCE(parent.project_id,t.project_id,l.project_id) AND p.deleted_at IS NULL"""
 
 
 def _changes(payload):
@@ -48,21 +49,37 @@ def _view(row):
         project = {key: row["project_" + key] for key in PROJECT_FIELDS}
     result = {"id": row["id"], "title": row["title"], "note": row["note"],
               "due_date": row["due_date"], "done": bool(row["done"]), "project": project}
+    if row["parent_id"] is not None:
+        result["parent_id"] = row["parent_id"]
     if row["managed_project_id"] is not None:
         result["managed_project"] = {key: row["managed_project_" + key] for key in ("id", "title", "subject", "company")}
     return result
+
+
+def _attach_subtasks(db, tasks):
+    parents = {task["id"]: task for task in tasks if "parent_id" not in task}
+    ids = tuple(parents)
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        slots = ",".join("?" for _ in batch)
+        for row in db.execute(SELECT_TODOS + f" WHERE t.parent_id IN ({slots}) ORDER BY t.parent_id,t.id", batch):
+            parents[row["parent_id"]].setdefault("subtasks", []).append(_view(row))
 
 
 def _get(db, todo_id):
     row = db.execute(SELECT_TODOS + " WHERE t.id=?", (todo_id,)).fetchone()
     if row is None:
         raise StoreError("未找到这条待办。", 404)
-    return _view(row)
+    task = _view(row)
+    _attach_subtasks(db, [task])
+    return task
 
 
 def _check_project(db, changes):
     record_id = changes.get("record_id")
     project_id = changes.get("project_id")
+    if changes.get("parent_id") is not None and (record_id is not None or project_id is not None):
+        raise StoreError("子项沿用父待办的关联项目和台账。", 422)
     if record_id is not None and not db.execute(
             f"SELECT 1 FROM records WHERE id=? AND {LEDGER_RECORDS_ONLY}", (record_id,)).fetchone():
         raise StoreError("关联台账已删除或不存在。", 404)
@@ -81,6 +98,12 @@ def _insert(db, data, request_key, fingerprint):
     params = ",".join("?" for _ in values)
     row = db.execute(f"INSERT INTO todos({fields}) VALUES({params})", tuple(values.values()))
     return row.lastrowid
+
+
+def _sync_parent_completion(db, parent_id):
+    done = db.execute("SELECT MIN(done) FROM todos WHERE parent_id=?", (parent_id,)).fetchone()[0]
+    if done is not None:
+        db.execute("UPDATE todos SET done=? WHERE id=?", (done, parent_id))
 
 
 def create_promise_todo(db, record_id, event_id, event):
@@ -105,9 +128,13 @@ class Todos:
     def __init__(self, store):
         self.store = store
         with self.store._session() as db:
-            if "project_id" not in {column["name"] for column in db.execute("PRAGMA table_info(todos)")}:
+            columns = {column["name"] for column in db.execute("PRAGMA table_info(todos)")}
+            if "project_id" not in columns:
                 db.execute("ALTER TABLE todos ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL")
+            if "parent_id" not in columns:
+                db.execute("ALTER TABLE todos ADD COLUMN parent_id INTEGER REFERENCES todos(id) ON DELETE CASCADE")
             db.execute("CREATE INDEX IF NOT EXISTS todos_managed_project ON todos(project_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS todos_parent ON todos(parent_id)")
 
     def projects(self, kind, q="", subject="", no_subject=False, page=1):
         filters = ["kind=:kind", LEDGER_RECORDS_ONLY]
@@ -135,26 +162,28 @@ class Todos:
         return {"items": [dict(row) for row in rows[:PROJECT_PAGE_SIZE]], "has_more": len(rows) > PROJECT_PAGE_SIZE}
 
     def list(self, q="", status=None, kind=None, record_id=None, project_id=None):
-        filters = []
+        filters = ["t.parent_id IS NULL"]
         params = []
         for column, value in (("t.done", None if status is None else status == "done"),
                               ("r.kind", kind), ("t.record_id", record_id), ("p.id", project_id)):
             if value is not None:
                 filters.append(f"{column}=?")
                 params.append(value)
-        where = " WHERE " + " AND ".join(filters) if filters else ""
+        where = " WHERE " + " AND ".join(filters)
         order = " ORDER BY t.done,t.due_date IS NULL,t.due_date,t.id DESC"
         text = q.strip().casefold()
         with self.store._session() as db:
             self.store._settle(db)
-            results = []
-            for row in db.execute(SELECT_TODOS + where + order, params):
-                if text and not any(text in (row[key] or "").casefold() for key in (
-                    "title", "note", "project_title", "project_contract_number", "project_subject", "project_company",
-                    "managed_project_title", "managed_project_subject", "managed_project_company",
-                )):
-                    continue
-                results.append(_view(row))
+            rows = db.execute(SELECT_TODOS + where + order, params).fetchall()
+            results = [_view(row) for row in rows]
+            _attach_subtasks(db, results)
+            if text:
+                fields = ("title", "note", "project_title", "project_contract_number", "project_subject", "project_company",
+                          "managed_project_title", "managed_project_subject", "managed_project_company")
+                results = [task for row, task in zip(rows, results)
+                           if any(text in (row[field] or "").casefold() for field in fields)
+                           or any(text in child[field].casefold() for child in task.get("subtasks", ())
+                                  for field in ("title", "note"))]
             return results
 
     def get(self, todo_id):
@@ -162,12 +191,14 @@ class Todos:
             self.store._settle(db)
             return _get(db, todo_id)
 
-    def create(self, payload, request_id):
+    def create(self, payload, request_id, parent_id=None):
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
             raise StoreError("缺少有效的待办请求编号。")
         data = _changes({"title": "", "note": "", "due_date": None, "done": False, "record_id": None, **payload})
         if data.get("project_id") is None:
             data.pop("project_id", None)  # Preserve request fingerprints for existing record-linked todos.
+        if parent_id is not None:
+            data["parent_id"] = parent_id
         fingerprint = _request_hash(data)
         with self.store._session() as db:
             self.store._settle(db)
@@ -178,28 +209,46 @@ class Todos:
                 if existing["initial_hash"] != fingerprint:
                     raise StoreError("此请求编号已用于其他待办。", 409)
                 return _get(db, existing["id"])
-            return _get(db, _insert(db, data, request_id, fingerprint))
+            if parent_id is not None:
+                parent = db.execute("SELECT parent_id FROM todos WHERE id=?", (parent_id,)).fetchone()
+                if parent is None:
+                    raise StoreError("父待办已删除或不存在。", 404)
+                if parent["parent_id"] is not None:
+                    raise StoreError("只能在父待办下添加子项。", 409)
+            todo_id = _insert(db, data, request_id, fingerprint)
+            if parent_id is not None:
+                _sync_parent_completion(db, parent_id)
+            return _get(db, todo_id)
 
     def update(self, todo_id, payload):
         changes = _changes(payload)
         with self.store._session() as db:
             self.store._settle(db)
+            current = db.execute("SELECT record_id,project_id,parent_id,done FROM todos WHERE id=?", (todo_id,)).fetchone()
+            if current is None:
+                raise StoreError("未找到这条待办。", 404)
             if changes:
                 if {"record_id", "project_id"} & changes.keys():
-                    links = db.execute("SELECT record_id,project_id FROM todos WHERE id=?", (todo_id,)).fetchone()
-                    if links is None:
-                        raise StoreError("未找到这条待办。", 404)
-                    _check_project(db, {**dict(links), **changes})
+                    _check_project(db, {**dict(current), **changes})
+                if ("done" in changes and changes["done"] != current["done"]
+                        and db.execute("SELECT 1 FROM todos WHERE parent_id=? LIMIT 1", (todo_id,)).fetchone()):
+                    raise StoreError("父待办的完成状态由子项自动更新。", 409)
                 assignments = ", ".join(f"{field}=?" for field in changes)
                 db.execute(f"UPDATE todos SET {assignments} WHERE id=?", (*changes.values(), todo_id))
+                if "done" in changes and current["parent_id"] is not None:
+                    _sync_parent_completion(db, current["parent_id"])
             return _get(db, todo_id)
 
     def delete(self, todo_id):
         with self.store._session() as db:
-            if not db.execute("SELECT 1 FROM deleted_todos WHERE id=?", (todo_id,)).fetchone():
-                saved = db.execute("""INSERT INTO deleted_todos(id,request_key)
-                    SELECT id,request_key FROM todos WHERE id=?""", (todo_id,))
-                if not saved.rowcount:
-                    raise StoreError("未找到这条待办。", 404)
-                db.execute("DELETE FROM todos WHERE id=?", (todo_id,))
+            if db.execute("SELECT 1 FROM deleted_todos WHERE id=?", (todo_id,)).fetchone():
+                return {"deleted": True}
+            current = db.execute("SELECT parent_id FROM todos WHERE id=?", (todo_id,)).fetchone()
+            if current is None:
+                raise StoreError("未找到这条待办。", 404)
+            db.execute("""INSERT INTO deleted_todos(id,request_key)
+                SELECT id,request_key FROM todos WHERE id=? OR parent_id=?""", (todo_id, todo_id))
+            db.execute("DELETE FROM todos WHERE id=?", (todo_id,))
+            if current["parent_id"] is not None:
+                _sync_parent_completion(db, current["parent_id"])
             return {"deleted": True}

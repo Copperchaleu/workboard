@@ -20,7 +20,10 @@ from .imports import import_file, import_folder
 from .project_files import project_files_router
 from .projects import StageIdentifier, projects_router
 from .quick_notes import QuickNotes
+from .registry import Registry, registry_router
+from .registry_files import registry_files_router
 from .store import MATTER_KINDS, Store, StoreError
+from .tianyan import tianyan_router
 from .todos import Todos
 
 Kind = Literal["contract", "archive", "collection", "litigation"]
@@ -113,6 +116,7 @@ class TodoForm(Form):
     done: StrictBool = False
     record_id: BodyIdentifier | None = None
     project_id: BodyIdentifier | None = None
+    parent_id: BodyIdentifier | None = None
     request_id: str = Field(min_length=1, max_length=128)
 
 
@@ -275,7 +279,7 @@ def create_app(state_dir: Path, *, schedule: bool = True, assets: Path | None = 
 
     @app.post("/api/todos")
     def create_todo(data: TodoForm):
-        return todos.create(data.model_dump(exclude={"request_id"}), data.request_id)
+        return todos.create(data.model_dump(exclude={"request_id", "parent_id"}), data.request_id, data.parent_id)
 
     @app.get("/api/todos/projects")
     def todo_projects(kind: Kind, q: str = "", subject: str = "", no_subject: bool = False,
@@ -392,6 +396,9 @@ def create_app(state_dir: Path, *, schedule: bool = True, assets: Path | None = 
     for kind in MATTER_KINDS:
         app.include_router(project_files_router(store, kind))
     app.include_router(finance_router(store))
+    app.include_router(registry_router(Registry(store)))
+    app.include_router(registry_files_router(store))
+    app.include_router(tianyan_router())
 
     if assets is None:
         assets = Path(__file__).resolve().parents[1] / "web" / "dist"
