@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import { api, fail, newKey, projects } from './client';
+import { api, fail, newKey } from './client';
 import RegistryChangeFields from './RegistryChangeFields.vue';
 import TextField from './TextField.vue';
-import { emptyChange, entityLabel, relationPath, relations, type RegistryEntity, type RegistryRelation, type RelationType } from './registry';
-import { projectOptionLabel } from './types';
+import { companyOfficerRoles, emptyChange, entityLabel, relationPath, relations,
+  type RegistryEntity, type RegistryRelation, type RelationType } from './registry';
 
 const open = defineModel<boolean>({required:true});
-const props = defineProps<{ relation?:RegistryRelation; initialEntity?:RegistryEntity; initialType?:RelationType;
+const props = defineProps<{ relation?:RegistryRelation; initialEntity?:RegistryEntity;
   entities:RegistryEntity[]; archive?:boolean; evidenceByEntity:Map<number,{id:number;label:string}[]> }>();
 const emit = defineEmits<{saved:[item:RegistryRelation]; participants:[ids:number[]]}>();
 const fields = reactive({
   type:'shareholding' as RelationType, from_id:undefined as number | undefined, to_id:undefined as number | undefined,
   label:'', ratio:'', subscribed:'', paid:'', starts_on:null as string | null, ends_on:null as string | null,
-  project_id:null as number | null, note:'', archived:false,
+  note:'', archived:false,
 });
 const change = ref(emptyChange());
 const saving = ref(false);
+const officerChoices = Object.keys(companyOfficerRoles).filter(role=>role!=='法定代表人');
 const definition = computed(() => relations[fields.type]);
 const valid = computed(() => fields.from_id && fields.to_id && fields.from_id !== fields.to_id
-  && (!['position','other'].includes(fields.type) || fields.label.trim()));
+  && (fields.type!=='position' || fields.label.trim()));
 const fromChoices = computed(() => props.entities.filter(item => {
   if (item.archived && item.id !== fields.from_id) return false;
   if (definition.value.group === 'people') return item.kind === 'person';
@@ -32,23 +33,18 @@ const evidence = computed(() => {
   const reached = [fields.from_id,fields.to_id,props.relation?.from_id,props.relation?.to_id];
   return [...new Set(reached)].flatMap(id => id === undefined ? [] : props.evidenceByEntity.get(id) ?? []);
 });
-const linkedProjects = computed(() => projects.value.filter(project => {
-  if (project.id === fields.project_id || !project.subject) return true;
-  const matches = props.entities.filter(entity => [entity.name,...(entity.aliases ?? [])].includes(project.subject));
-  return !matches.length || matches.some(entity => entity.id === fields.from_id || entity.id === fields.to_id);
-}));
 let requestId = '';
 
 watch(open, visible => {
   if (!visible) return;
   const current = props.relation;
   const anchor = props.initialEntity;
-  Object.assign(fields,{type:current?.type ?? props.initialType ?? (anchor?.kind==='person' ? 'position' : 'shareholding'),
+  Object.assign(fields,{type:current?.type ?? (anchor?.kind==='person' ? 'position' : 'shareholding'),
     from_id:current?.from_id ?? (anchor?.kind==='person' ? anchor.id : undefined),
     to_id:current?.to_id ?? (anchor?.kind==='company' ? anchor.id : undefined),
     label:current?.label ?? '',ratio:current?.ratio ?? '',subscribed:current?.subscribed ?? '',paid:current?.paid ?? '',
     starts_on:current?.starts_on ?? null,ends_on:current?.ends_on ?? null,
-    project_id:current?.project_id ?? null,note:current?.note ?? '',archived:props.archive ?? current?.archived ?? false});
+    note:current?.note ?? '',archived:props.archive ?? current?.archived ?? false});
   change.value = emptyChange();
   requestId = newKey();
 }, {immediate:true});
@@ -69,7 +65,7 @@ async function save() {
   saving.value = true;
   try {
     const item=props.relation;
-    const values={...fields,starts_on:fields.starts_on || null,ends_on:fields.ends_on || null,project_id:fields.project_id ?? null};
+    const values={...fields,starts_on:fields.starts_on || null,ends_on:fields.ends_on || null};
     let result:RegistryRelation;
     if (item) {
       const patch=Object.fromEntries(Object.entries(values).filter(([key,value]) => {
@@ -104,8 +100,9 @@ async function save() {
           <el-option v-for="item in toChoices" :key="item.id" :value="item.id" :disabled="item.id===fields.from_id" :label="item.name" />
         </el-select></el-form-item>
         <el-form-item v-if="fields.type!=='shareholding' && fields.type!=='legal_representative'"
-          :label="fields.type==='position' ? '职务' : '关系名称'" :required="['position','other'].includes(fields.type)" class="span-all">
-          <TextField v-model="fields.label" :label="fields.type==='position' ? '职务' : '关系名称'" :maxlength="200" />
+          :label="fields.type==='position' ? '职务' : '关系名称'" :required="fields.type==='position'" class="span-all">
+          <TextField v-model="fields.label" :label="fields.type==='position' ? '职务' : '关系名称'" :maxlength="200"
+            :choices="fields.type==='position' ? officerChoices : undefined" />
         </el-form-item>
         <template v-if="fields.type==='shareholding'">
           <el-form-item label="持股比例（%）"><TextField v-model="fields.ratio" label="持股比例" placeholder="如 60" :maxlength="16" /></el-form-item>
@@ -114,11 +111,6 @@ async function save() {
         </template>
         <el-form-item label="关系开始"><el-date-picker v-model="fields.starts_on" value-format="YYYY-MM-DD" aria-label="关系开始" class="field-control" /></el-form-item>
         <el-form-item label="关系结束"><el-date-picker v-model="fields.ends_on" value-format="YYYY-MM-DD" aria-label="关系结束" class="field-control" /></el-form-item>
-        <el-form-item v-if="definition.group==='business' || fields.project_id" label="关联项目" class="span-all">
-          <el-select v-model="fields.project_id" filterable clearable aria-label="关联项目" class="field-control" placeholder="选择确认有关的项目">
-            <el-option v-for="project in linkedProjects" :key="project.id" :value="project.id" :label="projectOptionLabel(project)" />
-          </el-select>
-        </el-form-item>
         <el-form-item label="关系备注" class="span-all"><el-input v-model="fields.note" type="textarea" :rows="2" :maxlength="4000" aria-label="关系备注" /></el-form-item>
       </template>
       <RegistryChangeFields v-model="change" :evidence="evidence" />

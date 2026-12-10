@@ -2,11 +2,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { Aim, Minus, Plus } from '@element-plus/icons-vue';
 import { ElButtonGroup } from 'element-plus';
-import { entityLabel, relationLabel, relations, type RegistryEntity, type RegistryRelation } from './registry';
+import { entityLabel, registryHref, relationGroups, relationLabel, relations,
+  type RegistryEntity, type RegistryLocation, type RegistryRelation } from './registry';
 
-const props = defineProps<{ nodes:RegistryEntity[]; edges:RegistryRelation[]; focus?:number;
-  selected?:number; selectedEdge?:number }>();
-const emit = defineEmits<{node:[id:number]; edge:[id:number]}>();
+const props = defineProps<{ nodes:RegistryEntity[]; edges:RegistryRelation[]; focus?:number; location:RegistryLocation; selectedEdge?:number }>();
+const emit = defineEmits<{edge:[id:number]}>();
 const viewport = ref<HTMLElement>();
 const scale = ref(1);
 const identifiers = useId();
@@ -119,7 +119,7 @@ function zoom(amount:number) {
 let drag: {id:number; x:number; y:number; left:number; top:number} | undefined;
 function panStart(event:PointerEvent) {
   const view = viewport.value;
-  if (!view || event.pointerType !== 'mouse' || event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+  if (!view || event.pointerType !== 'mouse' || event.button !== 0 || (event.target as Element).closest('a, button')) return;
   drag = {id:event.pointerId,x:event.clientX,y:event.clientY,left:view.scrollLeft,top:view.scrollTop};
   view.setPointerCapture(event.pointerId);
 }
@@ -159,13 +159,13 @@ watch(() => [layout.value.width,layout.value.height,props.focus], () => nextTick
         <div class="graph-layout" :style="{width:layout.width+'px',height:layout.height+'px',transform:'scale('+scale+')'}">
           <svg :width="layout.width" :height="layout.height" class="graph-lines" aria-hidden="true">
             <defs>
-              <marker v-for="group in ['equity','people','business']" :id="identifiers+group" :key="group"
+              <marker v-for="(_,group) in relationGroups" :id="identifiers+group" :key="group"
                 markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse">
                 <path d="M0 0 L8 4 L0 8 Z" :class="group" />
               </marker>
             </defs>
             <path v-for="line in lines" :key="line.edge.id" :class="[line.group, {active:line.edge.id===selectedEdge}]"
-              :d="line.path" :marker-end="line.edge.type === 'partner' ? undefined : 'url(#'+identifiers+line.group+')'" />
+              :d="line.path" :marker-end="'url(#'+identifiers+line.group+')'" />
           </svg>
           <button v-for="line in lines" :key="'link-'+line.edge.id" type="button" class="graph-edge"
             :class="[line.group,{selected:line.edge.id===selectedEdge}]" :style="{left:line.x+'px',top:line.y+'px'}"
@@ -173,13 +173,13 @@ watch(() => [layout.value.width,layout.value.height,props.focus], () => nextTick
             {{ relationLabel(line.edge) }}
           </button>
           <template v-for="node in nodes" :key="node.id">
-            <button v-if="layout.positions.has(node.id)" type="button" class="graph-node"
+            <a v-if="layout.positions.has(node.id)" :href="registryHref(node.id,undefined,location)" class="graph-node"
               :class="{person:node.kind==='person',managed:node.managed,focused:node.id===focus}"
               :style="{left:layout.positions.get(node.id)?.x+'px',top:layout.positions.get(node.id)?.y+'px',
                 width:nodeWidth+'px',minHeight:nodeHeight+'px'}"
-              :aria-pressed="node.id===selected && !selectedEdge" :title="node.name+(node.name_from_current ? ' · 当前档案名称' : '')" @click="emit('node',node.id)">
+              :title="node.name+(node.name_from_current ? ' · 当前档案名称' : '')">
               <span>{{ node.name }}</span><small>{{ entityLabel(node) }}</small>
-            </button>
+            </a>
           </template>
         </div>
       </div>
@@ -199,7 +199,7 @@ watch(() => [layout.value.width,layout.value.height,props.focus], () => nextTick
 .graph-lines { position:absolute; inset:0; pointer-events:none; }
 .equity { --relation:#12685c; --relation-tint:#e6f7f1; }
 .people { --relation:#5a42b1; --relation-tint:#f0ebff; }
-.business { --relation:#945716; --relation-tint:#fff2e0; }
+.branch { --relation:#945716; --relation-tint:#fff2e0; }
 .graph-lines > path { fill:none; stroke:var(--relation); stroke-width:1.45; opacity:.66; }
 .graph-lines > path.active { stroke-width:3; opacity:1; }
 .graph-lines marker path { fill:var(--relation); }
@@ -213,6 +213,7 @@ watch(() => [layout.value.width,layout.value.height,props.focus], () => nextTick
 .graph-node > small { color:var(--subtle); font-size:13px; }
 .graph-node.managed { background:#eaf2ff; border-color:#83a3d7; }
 .graph-node.person { background:#f5f0ff; border-color:#b8a8df; border-radius:18px; }
-.graph-node[aria-pressed="true"], .graph-node.focused { outline:2px solid var(--brand); outline-offset:2px; }
+.graph-node:hover { border-color:var(--brand); text-decoration:none; }
+.graph-node.focused { outline:2px solid var(--brand); outline-offset:2px; }
 @media (max-width:600px) { .graph-viewport { max-height:390px; } }
 </style>

@@ -5,18 +5,19 @@ from decimal import Decimal
 import json
 import re
 import unicodedata
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from .store import StoreError, _date, _request_hash, _subject_name
+from .store import StoreError, _date, _display_money, _money, _request_hash
 
 Identifier = Annotated[int, Field(gt=0, le=2**63 - 1)]
 BodyId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 Short = Annotated[str, Field(max_length=200)]
 EntityKind = Literal["company", "person"]
-RelationType = Literal["shareholding", "legal_representative", "position", "supplier", "partner", "branch", "other"]
+RelationType = Literal["shareholding", "legal_representative", "position", "branch"]
+RELATION_TYPES = frozenset(get_args(RelationType))
 
 
 class Form(BaseModel):
@@ -30,7 +31,39 @@ class Change(Form):
     file_version_ids: list[BodyId] = Field(default_factory=list, max_length=32)
 
 
-class EntityFields(Form):
+class CompanyProfileFields(Form):
+    taxpayer_id: Short = ""
+    enterprise_level: Short = ""
+    industrial_track: Short = ""
+    industry: Short = ""
+    registered_region: Short = ""
+    main_business: str = Field(default="", max_length=1000)
+    operating_address: str = Field(default="", max_length=1000)
+    has_actual_business: StrictBool | None = None
+    holding_method: Short = ""
+    upper_shareholder_id: BodyId | None = None
+    penetrated_shareholding_ratio: str = Field(default="", max_length=16)
+    equity_acquisition_method: Short = ""
+    is_largest_shareholder: StrictBool | None = None
+    upper_control_method: Short = ""
+    initial_investment_date: str | None = None
+    registered_capital_wan: Short = ""
+    paid_in_capital_wan: Short = ""
+    contribution_method: Short = ""
+    our_subscribed_capital_wan: Short = ""
+    our_paid_in_capital_wan: Short = ""
+    charter_contribution_schedule: str = Field(default="", max_length=1000)
+    officer_status: Short = ""
+
+
+COMPANY_PROFILE_DEFAULTS = CompanyProfileFields().model_dump()
+COMPANY_CAPITAL_FIELDS = {
+    "registered_capital_wan": "注册资本", "paid_in_capital_wan": "实收资本",
+    "our_subscribed_capital_wan": "我方认缴注册资本", "our_paid_in_capital_wan": "我方实缴注册资本",
+}
+
+
+class EntityFields(CompanyProfileFields):
     name: Short = ""
     aliases: list[Short] = Field(default_factory=list, max_length=50)
     managed: StrictBool = False
@@ -72,7 +105,7 @@ class RelationFields(Form):
     paid: Short = ""
     starts_on: str | None = None
     ends_on: str | None = None
-    project_id: BodyId | None = None
+    project_id: None = Field(default=None, exclude=True)
     note: str = Field(default="", max_length=4000)
     archived: StrictBool = False
 
@@ -94,7 +127,7 @@ def _now():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def _key(name):
+def _subject_key(name):
     return unicodedata.normalize("NFC", name.strip()).casefold()
 
 
@@ -102,6 +135,19 @@ def _dates(fields, names):
     for name in names:
         if name in fields:
             fields[name] = _date(fields[name]) if fields[name] else None
+
+
+def _ratio(value, label):
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,8})?", value) or Decimal(value) > 100:
+        raise StoreError(f"{label}须在 0 至 100 之间，最多八位小数。", 422)
+    return format(Decimal(value).normalize(), "f")
+
+
+def _entity_view(item):
+    if not item.get("registered_capital_wan") or not item.get("paid_in_capital_wan"):
+        return item
+    unpaid = _money(item["registered_capital_wan"]) - _money(item["paid_in_capital_wan"])
+    return {**item, "unpaid_capital_wan": ("-" if unpaid < 0 else "") + _display_money(abs(unpaid))}
 
 
 def _patches(db, *, as_of=None, entry_id=None):
@@ -131,10 +177,31 @@ def _active_relation(relation, day):
             and (not relation.get("ends_on") or day <= relation["ends_on"]))
 
 
+def _validate_upper_shareholder(db, company_id, shareholder_id, effective_date):
+    effective = _date(effective_date) if effective_date else None
+    day = effective or dt.date.today().isoformat()
+    items = _patches(db, as_of=effective)
+    shareholder = items.get(shareholder_id) or _patches(db, entry_id=shareholder_id).get(shareholder_id, {})
+    if shareholder.get("kind") != "company" or not any(
+        item["kind"] == "relation" and item.get("type") == "shareholding"
+        and item.get("from_id") == shareholder_id and item.get("to_id") == company_id and _active_relation(item, day)
+        for item in items.values()
+    ):
+        raise StoreError("请选择生效日已登记且持股有效的上级持股企业或单位。", 422)
+
+
 def _entry(db, entry_id, kinds):
     item = _patches(db, entry_id=entry_id).get(entry_id)
     if not item or item["kind"] not in kinds:
         raise StoreError("未找到这条工商档案记录。", 404)
+    return item
+
+
+def _relation_entry(db, entry_id):
+    item = _entry(db, entry_id, ("relation",))
+    if item.get("type") not in RELATION_TYPES:
+        raise StoreError("未找到这条工商关系。", 404)
+    item.pop("project_id", None)
     return item
 
 
@@ -195,9 +262,6 @@ class Registry:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     kind TEXT NOT NULL CHECK(kind IN ('company','person','relation','file')),
                     request_id TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS registry_subject_names (
-                    name_key TEXT PRIMARY KEY, name TEXT NOT NULL,
-                    entity_id INTEGER NOT NULL REFERENCES registry_entries(id));
                 CREATE TABLE IF NOT EXISTS registry_changes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL REFERENCES registry_entries(id),
                     action TEXT NOT NULL, effective_date TEXT, recorded_at TEXT NOT NULL,
@@ -216,53 +280,59 @@ class Registry:
                     UNIQUE(file_id,number));
                 CREATE INDEX IF NOT EXISTS registry_versions_company ON registry_file_versions(company_id,file_id);
             """)
+            self._migrate_legacy_subjects(db)
 
-    def _seed_subjects(self, db):
-        registered = {row[0] for row in db.execute("SELECT name_key FROM registry_subject_names")}
-        missing = [name for name in self.store._subjects(db) if _key(name) not in registered]
-        if not missing:
+    def _migrate_legacy_subjects(self, db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registry_subject_names'").fetchone():
             return
-        companies = [item for item in _patches(db).values() if item["kind"] == "company"]
-        for name in missing:
-            matched = [item for item in companies if _key(item.get("name", "")) == _key(name)]
-            if len(matched) == 1:
-                entry_id = matched[0]["id"]
-                if not matched[0].get("managed"):
-                    record_change(db, entry_id, {"managed": True}, [entry_id], Change(source="所属主体设置"))
-            else:
-                entry_id, _ = create_entry(db, "company", "subject:" + _key(name), "")
-                record_change(db, entry_id, {"name": name, "managed": True}, [entry_id],
-                              Change(source="所属主体设置"), action="create")
-            self._map_subject(db, entry_id, name)
-
-    @staticmethod
-    def _map_subject(db, entity_id, name):
-        key = _key(name)
-        row = db.execute("SELECT entity_id FROM registry_subject_names WHERE name_key=?", (key,)).fetchone()
-        if row and row["entity_id"] != entity_id:
-            raise StoreError("这个所属主体名称已关联另一家公司，请核对名称和曾用名。", 409)
-        db.execute("INSERT OR IGNORE INTO registry_subject_names(name_key,name,entity_id) VALUES(?,?,?)", (key, name, entity_id))
-
-    def _save_subject(self, db, entity):
-        if entity["kind"] != "company" or not entity.get("managed"):
+        migration = "registry_project_subjects_separated"
+        if db.execute("SELECT 1 FROM settings WHERE key=?", (migration,)).fetchone():
             return
-        name = _subject_name(entity["name"])
-        self._map_subject(db, entity["id"], name)
+
+        # Keep company archives with edits, relationships, or original documents.
+        automatic = db.execute("""
+            SELECT e.id FROM registry_entries AS e JOIN registry_changes AS initial ON initial.entry_id=e.id
+            WHERE e.kind='company' AND e.fingerprint='' AND e.request_id GLOB 'subject:*'
+                AND initial.action='create' AND initial.source='所属主体设置'
+                AND NOT EXISTS (SELECT 1 FROM registry_change_entities AS h
+                    WHERE h.entity_id=e.id AND h.change_id!=initial.id)
+                AND NOT EXISTS (SELECT 1 FROM registry_changes AS h WHERE h.entry_id=e.id AND h.id!=initial.id)
+                AND NOT EXISTS (SELECT 1 FROM registry_file_versions AS v WHERE v.company_id=e.id)
+        """).fetchall()
+        for row in automatic:
+            record_change(db, row["id"], {"archived": True}, [row["id"]],
+                          Change(source="数据整理", note="旧版自动从项目主体名单带入，档案尚未维护。"),
+                          action="archive")
+
+        # Names written back by the old company editor are removable when nothing uses them.
+        copied = {row[0] for row in db.execute("""
+            SELECT n.name_key FROM registry_subject_names AS n JOIN registry_entries AS e ON e.id=n.entity_id
+            WHERE e.kind='company' AND e.fingerprint!=''
+                AND NOT EXISTS (SELECT 1 FROM registry_changes AS h
+                    WHERE h.entry_id=e.id AND h.source='所属主体设置')
+        """)}
+        used = {_subject_key(row[0]) for row in db.execute("SELECT subject FROM projects UNION SELECT subject FROM records")}
+        unused_copies = copied - used
         subjects = self.store._subjects(db)
-        if all(_key(existing) != _key(name) for existing in subjects):
-            db.execute("INSERT OR REPLACE INTO settings VALUES('subjects',?)", (encode([*subjects, name]),))
+        retained = [name for name in subjects if _subject_key(name) not in unused_copies]
+        if retained != subjects:
+            db.execute("UPDATE settings SET value=? WHERE key='subjects'", (encode(retained),))
+        db.execute("INSERT INTO settings(key,value) VALUES(?, '1')", (migration,))
 
     def overview(self, as_of):
         if as_of:
             as_of = _date(as_of)
         day = as_of or dt.date.today().isoformat()
         with self.store._session() as db:
-            self._seed_subjects(db)
             items = _patches(db, as_of=as_of)
-            relations = [{**item, "active": _active_relation(item, day)} for item in items.values()
-                         if item["kind"] == "relation" and item.get("from_id") and item.get("to_id")]
+            relations = []
+            for item in items.values():
+                if (item["kind"] == "relation" and item.get("type") in RELATION_TYPES
+                        and item.get("from_id") and item.get("to_id")):
+                    item.pop("project_id", None)
+                    relations.append({**item, "active": _active_relation(item, day)})
             if as_of:
-                # A dated edge can establish which entity to display even when imported names were undated.
+                # A dated edge can establish which entity to display when its name was recorded without a date.
                 # Keep that identity label separate from the historical field values.
                 historical_ids = {item["id"] for item in items.values() if item["kind"] in ("company", "person")}
                 related_ids = {relation[endpoint] for relation in relations for endpoint in ("from_id", "to_id")}
@@ -275,12 +345,22 @@ class Registry:
                     if current.get("name"):
                         items[entity_id] = {"id": entity_id, "kind": current["kind"], "managed": current.get("managed", False),
                                             "name": current["name"], "name_from_current": not historical.get("name"), **historical}
-            entities = [item for item in items.values() if item["kind"] in ("company", "person") and item.get("name")]
+            entities = [_entity_view(item) for item in items.values() if item["kind"] in ("company", "person") and item.get("name")]
             return {"entities": entities, "relations": relations, "as_of": as_of}
 
     def save_entity(self, form, entity_id=None):
         updates = form.fields.model_dump(exclude_unset=entity_id is not None)
-        _dates(updates, ("founded_on", "approved_on", "term_start", "term_end"))
+        _dates(updates, ("founded_on", "approved_on", "term_start", "term_end", "initial_investment_date"))
+        for key, label in COMPANY_CAPITAL_FIELDS.items():
+            if key in updates:
+                updates[key] = _display_money(_money(updates[key], label)) or ""
+        if updates.get("penetrated_shareholding_ratio"):
+            updates["penetrated_shareholding_ratio"] = _ratio(updates["penetrated_shareholding_ratio"], "穿透持股比例")
+        if entity_id is None:
+            # Keep the fingerprint used by earlier versions for profiles with no new fields filled in.
+            for key, default in COMPANY_PROFILE_DEFAULTS.items():
+                if updates[key] == default:
+                    del updates[key]
         if "credit_code" in updates:
             updates["credit_code"] = updates["credit_code"].upper()
             if updates["credit_code"] and not re.fullmatch(r"[0-9A-Z]{18}", updates["credit_code"]):
@@ -288,7 +368,6 @@ class Registry:
         if "aliases" in updates:
             updates["aliases"] = list(dict.fromkeys(alias.strip() for alias in updates["aliases"] if alias.strip()))
         with self.store._session() as db:
-            self._seed_subjects(db)
             exists = entity_id is not None
             if exists:
                 previous = _entry(db, entity_id, ("company", "person"))
@@ -301,45 +380,42 @@ class Registry:
                 entity_id, created = create_entry(db, kind, form.request_id,
                                                   _request_hash({"fields": updates, "change": form.change.model_dump()}))
                 if not created:
-                    return _entry(db, entity_id, (kind,))
+                    return _entity_view(_entry(db, entity_id, (kind,)))
             merged = {**previous, **updates}
             if not merged.get("name"):
                 raise StoreError("请填写公司或人员名称。", 422)
             if kind == "person" and (merged.get("managed") or merged.get("credit_code")):
-                raise StoreError("管理主体与统一社会信用代码适用于公司。", 422)
+                raise StoreError("管理公司分类与统一社会信用代码适用于公司。", 422)
+            if kind == "person" and any(merged.get(key, default) != default for key, default in COMPANY_PROFILE_DEFAULTS.items()):
+                raise StoreError("请在公司档案中填写工商、资本与出资信息。", 422)
+            if updates.get("upper_shareholder_id"):
+                _validate_upper_shareholder(db, entity_id, updates["upper_shareholder_id"], form.change.effective_date)
             if merged.get("term_start") and merged.get("term_end") and merged["term_end"] < merged["term_start"]:
                 raise StoreError("营业期限结束日期不能早于开始日期。", 422)
             if kind == "company" and merged.get("credit_code"):
                 if any(item["id"] != entity_id and item.get("credit_code") == merged["credit_code"]
                        for item in _patches(db).values()):
                     raise StoreError("该信用代码已登记在另一家公司。", 409)
-            if kind == "company" and merged.get("managed"):
-                self._map_subject(db, entity_id, _subject_name(merged["name"]))
             record_change(db, entity_id, updates, [entity_id], form.change,
                           action=_action(updates) if exists else "create")
-            stored = _entry(db, entity_id, (kind,))
-            self._save_subject(db, stored)
-            return stored
+            return _entity_view(_entry(db, entity_id, (kind,)))
 
     def save_relation(self, form, entry_id=None):
         updates = form.fields.model_dump(exclude_unset=entry_id is not None)
         _dates(updates, ("starts_on", "ends_on"))
         if updates.get("ratio"):
-            value = updates["ratio"]
-            if not re.fullmatch(r"\d{1,3}(?:\.\d{1,8})?", value) or Decimal(value) > 100:
-                raise StoreError("持股比例须在 0 至 100 之间，最多八位小数。", 422)
-            updates["ratio"] = format(Decimal(value).normalize(), "f")
+            updates["ratio"] = _ratio(updates["ratio"], "持股比例")
         with self.store._session() as db:
-            self._seed_subjects(db)
             exists = entry_id is not None
             if exists:
-                previous = _entry(db, entry_id, ("relation",))
+                previous = _relation_entry(db, entry_id)
             else:
                 previous = {}
-                entry_id, created = create_entry(db, "relation", form.request_id,
-                                                 _request_hash({"fields": updates, "change": form.change.model_dump()}))
+                # Older requests included a null project ID in the fingerprint.
+                fingerprint = _request_hash({"fields": {**updates, "project_id": None}, "change": form.change.model_dump()})
+                entry_id, created = create_entry(db, "relation", form.request_id, fingerprint)
                 if not created:
-                    return _entry(db, entry_id, ("relation",))
+                    return _relation_entry(db, entry_id)
             fields = {**RelationFields().model_dump(), **previous, **updates}
             source_id, target_id, relation_type = fields["from_id"], fields["to_id"], fields["type"]
             if not source_id or not target_id or source_id == target_id or not relation_type:
@@ -348,20 +424,14 @@ class Registry:
             target = _entry(db, target_id, ("company",))
             if relation_type in ("legal_representative", "position") and source["kind"] != "person":
                 raise StoreError("任职关系的任职方应为人员。", 422)
-            if relation_type in ("supplier", "partner", "branch", "other") and source["kind"] != "company":
-                raise StoreError("企业业务关系应关联两家公司。", 422)
-            if relation_type in ("position", "other") and not fields["label"]:
-                raise StoreError("请填写职务或关系名称。", 422)
+            if relation_type == "branch" and source["kind"] != "company":
+                raise StoreError("分支机构关系应关联两家公司。", 422)
+            if relation_type == "position" and not fields["label"]:
+                raise StoreError("请填写职务。", 422)
             if fields["ratio"] and relation_type != "shareholding":
                 raise StoreError("持股比例适用于股权关系。", 422)
             if fields["starts_on"] and fields["ends_on"] and fields["ends_on"] < fields["starts_on"]:
                 raise StoreError("关系结束日期不能早于开始日期。", 422)
-            if fields["project_id"]:
-                project = self.store._project_row(db, fields["project_id"])
-                owner = db.execute("SELECT entity_id FROM registry_subject_names WHERE name_key=?",
-                                   (_key(project["subject"]),)).fetchone()
-                if owner and owner["entity_id"] not in (source_id, target_id):
-                    raise StoreError("关联项目的所属主体应是此关系的一方。", 422)
             owners = [source["id"], target["id"]]
             if previous:
                 owners.extend((previous["from_id"], previous["to_id"]))
@@ -369,7 +439,7 @@ class Registry:
             if not exists and not change.effective_date and fields["starts_on"]:
                 change = change.model_copy(update={"effective_date": fields["starts_on"]})
             record_change(db, entry_id, updates, owners, change, action=_action(updates) if exists else "create")
-            return _entry(db, entry_id, ("relation",))
+            return _relation_entry(db, entry_id)
 
     def history(self, entity_id):
         with self.store._session() as db:
@@ -379,18 +449,6 @@ class Registry:
                 JOIN registry_entries AS i ON i.id=c.entry_id WHERE member.entity_id=?
                 ORDER BY COALESCE(c.effective_date,substr(c.recorded_at,1,10)) DESC,c.id DESC""", (entity_id,))
             return [{**dict(row), "diff": json.loads(row["diff"]), "evidence": json.loads(row["evidence"])} for row in rows]
-
-    def projects(self, entity_id):
-        with self.store._session() as db:
-            _entry(db, entity_id, ("company",))
-            names = {row[0] for row in db.execute("SELECT name_key FROM registry_subject_names WHERE entity_id=?", (entity_id,))}
-            involved = {item["project_id"] for item in _patches(db).values() if item["kind"] == "relation"
-                        and item.get("project_id") and not item.get("archived") and entity_id in (item["from_id"], item["to_id"])}
-            return [{**dict(row), "role": "所属主体" if _key(row["subject"]) in names else "关联项目"}
-                    for row in db.execute("""SELECT id,title,subject,company,project_number FROM projects
-                        WHERE deleted_at IS NULL ORDER BY id DESC""")
-                    if _key(row["subject"]) in names or row["id"] in involved]
-
 
 def registry_router(registry):
     router = APIRouter(prefix="/api/registry")
@@ -418,9 +476,5 @@ def registry_router(registry):
     @router.get("/entities/{entity_id}/history")
     def history(entity_id: Identifier):
         return registry.history(entity_id)
-
-    @router.get("/entities/{entity_id}/projects")
-    def projects(entity_id: Identifier):
-        return registry.projects(entity_id)
 
     return router

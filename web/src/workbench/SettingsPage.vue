@@ -153,19 +153,19 @@ function saveNavigation() {
         </el-form>
       </el-tab-pane>
 
-      <el-tab-pane name="subjects" label="主体管理">
+      <el-tab-pane name="subjects" label="项目主体">
         <el-form label-position="top" @submit.prevent="addSubject">
-          <el-form-item label="主体名称">
+          <el-form-item label="项目主体名称">
             <div class="settings-path">
-              <el-input v-model="subject" maxlength="80" placeholder="输入业务主体名称" aria-label="主体名称" :disabled="!!busy" />
-              <el-button type="primary" :icon="Plus" native-type="submit" :disabled="!!busy || !subject.trim()">新增主体</el-button>
+              <el-input v-model="subject" maxlength="80" placeholder="输入项目主体名称" aria-label="项目主体名称" :disabled="!!busy" />
+              <el-button type="primary" :icon="Plus" native-type="submit" :disabled="!!busy || !subject.trim()">新增项目主体</el-button>
             </div>
           </el-form-item>
         </el-form>
         <div v-if="settings?.subjects.length" class="actions">
           <el-tag v-for="name in settings.subjects" :key="name" type="info">{{ name }}</el-tag>
         </div>
-        <p v-else class="muted">暂无业务主体。</p>
+        <p v-else class="muted">暂无项目主体。</p>
       </el-tab-pane>
 
       <el-tab-pane name="backup" label="备份与恢复">

@@ -27,7 +27,7 @@ const error=ref('');
 const needsAuth=ref(false);
 const authorization=ref<{url:string;code:string}>();
 const captions:Record<Lookup,string>={registration:'工商登记',shareholders:'股东信息',changes:'历史变更'};
-const fields=[{key:'name' as const,label:'公司名称'},...companyFields,
+const fields=[{key:'name' as const,label:'公司名称'},...companyFields.map(field=>field.key==='registered_capital' ? {...field,label:'注册资本'} : field),
   {key:'aliases' as const,label:'曾用名'}];
 const registration=computed(() => result.registration?.registration ?? {});
 const registrationRows=computed(() => fields.filter(field => {

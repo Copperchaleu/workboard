@@ -8,7 +8,8 @@ import { historyActions, historyFields, openVersionPath, relations, stamp, type 
 const props=defineProps<{ changes:RegistryChange[]; entities:RegistryEntity[] }>();
 const kind=ref('');
 const query=ref('');
-const kinds={company:'工商信息',person:'人员信息',relation:'股权、任职和业务关系',file:'公司文件'} as const;
+const kinds={company:'工商信息',person:'人员信息',relation:'关系变更',file:'公司文件'} as const;
+const formerRelationLabels: Record<string,string>={supplier:'供应',partner:'合作',other:'其他业务关系'};
 const names=computed(() => new Map(props.entities.map(entity=>[entity.id,entity.name])));
 const displayed=computed(() => {
   const keyword=query.value.trim().toLocaleLowerCase();
@@ -21,9 +22,11 @@ function value(key:string, content:unknown):string {
   if (typeof content==='boolean') return content ? '是' : '否';
   if (Array.isArray(content)) return content.join('、') || '—';
   if (typeof content==='object') return Object.entries(content).map(([label,text])=>label+' '+String(text)).join('\n') || '—';
-  if (['from_id','to_id','company_id'].includes(key) && typeof content==='number') return names.value.get(content) ?? '主体 '+content;
+  if (['from_id','to_id','company_id','upper_shareholder_id'].includes(key) && typeof content==='number') return names.value.get(content) ?? '主体 '+content;
   if (key==='project_id') return projects.value.find(project=>project.id===content)?.title ?? '项目 '+content;
-  if (key==='type' && typeof content==='string' && Object.hasOwn(relations,content)) return relations[content as RelationType].label;
+  if (key==='type' && typeof content==='string') {
+    return Object.hasOwn(relations,content) ? relations[content as RelationType].label : formerRelationLabels[content] ?? content;
+  }
   return String(content);
 }
 async function openEvidence(file:Evidence) {
